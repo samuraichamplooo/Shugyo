@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
+import kotlinx.coroutines.launch
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -66,6 +67,7 @@ fun DeckScreen(deckId: String) {
         if (run.upgrade && run.doneDeck == deck.id) BuildRunner.clear()
     }
     var confirm by remember { mutableStateOf("") }
+    val exportScope = androidx.compose.runtime.rememberCoroutineScope()
 
     Screen(
         deck.title,
@@ -81,6 +83,23 @@ fun DeckScreen(deckId: String) {
                     DropdownMenuItem(text = { Text("✨ Add lessons & more cards") }, onClick = {
                         menu = false
                         BuildRunner.upgrade(context, deck.id)
+                    })
+                    DropdownMenuItem(text = { Text("📤 Export set (for a coverage check)") }, onClick = {
+                        menu = false
+                        exportScope.launch {
+                            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                runCatching {
+                                    val f = dev.shugyo.data.Export.file(context, deck)
+                                    f to dev.shugyo.data.Export.saveToDownloads(context, f)
+                                }
+                            }
+                            result.onSuccess { (f, saved) ->
+                                if (saved) android.widget.Toast.makeText(context, "Saved to Downloads/Shugyo", android.widget.Toast.LENGTH_SHORT).show()
+                                runCatching { dev.shugyo.data.Export.share(context, f, deck.title) }
+                            }.onFailure {
+                                android.widget.Toast.makeText(context, "Couldn't export: ${it.message}", android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        }
                     })
                     DropdownMenuItem(text = { Text("Reset progress") }, onClick = {
                         menu = false
