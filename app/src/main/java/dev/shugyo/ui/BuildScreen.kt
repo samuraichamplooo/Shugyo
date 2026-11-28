@@ -79,6 +79,7 @@ fun BuildScreen() {
     var target by remember { mutableStateOf(AttachTarget.deckId) }   // null: a new study set
     val attaching = target != null && target == AttachTarget.deckId
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val attachContext = androidx.compose.ui.platform.LocalContext.current
     fun attach() {
         val id = target ?: return
         val pages = items.filterIsInstance<BasketItem.Page>()
@@ -90,12 +91,12 @@ fun BuildScreen() {
                 pages.forEach { Basket.remove(it.id) }
                 AttachTarget.deckId = null
                 android.widget.Toast.makeText(
-                    context, "Attached. The set now has ${i.pages} book page${if (i.pages == 1) "" else "s"}. Run the deep check next.",
+                    attachContext, "Attached. The set now has ${i.pages} book page${if (i.pages == 1) "" else "s"}. Run the deep check next.",
                     android.widget.Toast.LENGTH_LONG,
                 ).show()
                 Nav.replace(Route.DeckHome(id))
             }.onFailure {
-                android.widget.Toast.makeText(context, "Couldn't attach: ${it.message}", android.widget.Toast.LENGTH_LONG).show()
+                android.widget.Toast.makeText(attachContext, "Couldn't attach: ${it.message}", android.widget.Toast.LENGTH_LONG).show()
             }
         }
     }
