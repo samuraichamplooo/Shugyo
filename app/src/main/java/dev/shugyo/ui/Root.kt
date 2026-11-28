@@ -60,6 +60,8 @@ object BuildRunner {
         val upgrade: Boolean = false,
         /** The set being upgraded. */
         val upgradeDeck: String = "",
+        /** The job only tops up the objectives that are still short. */
+        val topUp: Boolean = false,
     )
 
     private val _state = MutableStateFlow(State())
@@ -96,9 +98,9 @@ object BuildRunner {
     }
 
     /** The deep check: fills every objective from the book and fact-checks the whole set. */
-    fun upgrade(context: android.content.Context, deckId: String) {
+    fun upgrade(context: android.content.Context, deckId: String, topUp: Boolean = false) {
         if (_state.value.running) return
-        _state.value = State(running = true, status = "Getting ready…", fraction = 0.01f, upgrade = true, upgradeDeck = deckId)
+        _state.value = State(running = true, status = "Getting ready…", fraction = 0.01f, upgrade = true, upgradeDeck = deckId, topUp = topUp)
         dev.shugyo.BuildService.start(context)
         job = scope.launch {
             try {
@@ -106,12 +108,13 @@ object BuildRunner {
                     deckId,
                     onUpdate = { s, f -> if (_state.value.running) _state.value = _state.value.copy(status = s, fraction = f) },
                     cancelled = { job?.isCancelled == true },
+                    topUpOnly = topUp,
                 )
                 _state.value = State(doneDeck = deck.id, upgrade = true)
             } catch (e: CancellationException) {
                 _state.value = State()
             } catch (e: Exception) {
-                _state.value = State(error = e.message ?: "Something went wrong. Try again.", upgrade = true)
+                _state.value = State(error = e.message ?: "Something went wrong. Try again.", upgrade = true, upgradeDeck = deckId, topUp = topUp)
             }
         }
     }

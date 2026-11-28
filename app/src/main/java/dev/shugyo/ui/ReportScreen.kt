@@ -100,6 +100,14 @@ fun ReportScreen(deckId: String) {
                 }
             } else {
                 item { LastCheck(report) }
+                val thin = deck.objectives.size - complete
+                if (thin > 0) item {
+                    BigButton(
+                        if (run.running) "Another set is being built…" else "Top up the $thin ⚠️ objective${if (thin == 1) "" else "s"}",
+                        { BuildRunner.upgrade(context, deckId, topUp = true); Nav.back() },
+                        Modifier.fillMaxWidth(), color = Gold, textColor = Ink, enabled = !run.running,
+                    )
+                }
             }
 
             item { SectionLabel("By objective") }

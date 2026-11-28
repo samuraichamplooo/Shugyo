@@ -172,11 +172,17 @@ fun DeckScreen(deckId: String) {
                         Text("The deep check didn't finish", color = Bad, fontWeight = FontWeight.Bold)
                         Text(run.error, color = Soft, fontSize = 14.sp)
                         Spacer(Modifier.height(8.dp))
-                        GhostButton("Continue (finished steps are kept)", { BuildRunner.clear(); BuildRunner.upgrade(context, deck.id) })
+                        GhostButton("Continue (finished steps are kept)", { val t = run.topUp; BuildRunner.clear(); BuildRunner.upgrade(context, deck.id, t) })
                     }
                 }
             } else {
-                item { DeepCheckCard(deck, busy = run.running) { BuildRunner.upgrade(context, deck.id) } }
+                item {
+                    DeepCheckCard(
+                        deck, busy = run.running,
+                        onRun = { BuildRunner.upgrade(context, deck.id) },
+                        onTopUp = { BuildRunner.upgrade(context, deck.id, topUp = true) },
+                    )
+                }
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -318,7 +324,7 @@ private fun ModeTile(
 
 /** The deep check: what it does, whether the book is attached, and how covered the set is now. */
 @Composable
-private fun DeepCheckCard(deck: dev.shugyo.data.Deck, busy: Boolean, onRun: () -> Unit) {
+private fun DeepCheckCard(deck: dev.shugyo.data.Deck, busy: Boolean, onRun: () -> Unit, onTopUp: () -> Unit) {
     val version by Store.version.collectAsState()
     val info = remember(deck.id, version) { dev.shugyo.build.BookText.info(deck.id) }
     val report = remember(deck.id, version) { dev.shugyo.build.DeepCheck.loadReport(deck.id) }
@@ -350,14 +356,26 @@ private fun DeepCheckCard(deck: dev.shugyo.data.Deck, busy: Boolean, onRun: () -
             color = if (info.pages > 0) Good else Gold, fontSize = 13.sp,
         )
         Spacer(Modifier.height(10.dp))
-        BigButton(
-            when {
-                busy -> "Another set is being built…"
-                report == null -> "Run deep check"
-                else -> "Run deep check again"
-            },
-            onRun, Modifier.fillMaxWidth(), color = Gold, textColor = Ink, enabled = !busy,
-        )
+        val thin = deck.objectives.size - complete
+        if (report != null && thin > 0) {
+            BigButton(
+                if (busy) "Another set is being built…" else "Top up the $thin ⚠️ objective${if (thin == 1) "" else "s"}",
+                onTopUp, Modifier.fillMaxWidth(), color = Gold, textColor = Ink, enabled = !busy,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text("Only works on the ones still short, so it's quick.", color = Faint, fontSize = 12.sp)
+            Spacer(Modifier.height(8.dp))
+            GhostButton("Full deep check again", onRun, Modifier.fillMaxWidth(), enabled = !busy)
+        } else {
+            BigButton(
+                when {
+                    busy -> "Another set is being built…"
+                    report == null -> "Run deep check"
+                    else -> "Run deep check again"
+                },
+                onRun, Modifier.fillMaxWidth(), color = Gold, textColor = Ink, enabled = !busy,
+            )
+        }
         Spacer(Modifier.height(8.dp))
         Row {
             GhostButton("📖 Attach pages", { AttachTarget.deckId = deck.id; Nav.go(Route.Browser) }, Modifier.weight(1f))
