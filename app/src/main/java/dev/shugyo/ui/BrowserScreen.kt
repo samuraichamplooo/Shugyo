@@ -831,7 +831,7 @@ fun BrowserScreen(state: BrowserState) {
                 modifier = Modifier.weight(1f),
             )
             BigButton(
-                if (pages + snaps == 0) "Build" else "Build · ${pages + snaps}",
+                (if (AttachTarget.deckId != null) "Attach" else "Build").let { if (pages + snaps == 0) it else "$it · ${pages + snaps}" },
                 enabled = pages + snaps > 0,
                 color = Gold,
                 textColor = Ink,

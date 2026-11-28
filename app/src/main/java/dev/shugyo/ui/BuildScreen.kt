@@ -60,6 +60,12 @@ import dev.shugyo.data.Prefs
 import dev.shugyo.data.Store
 import dev.shugyo.scan.Basket
 import dev.shugyo.scan.BasketItem
+import kotlinx.coroutines.launch
+
+/** A set you're scanning pages for, to attach them as its book text (set from the set's screen). */
+object AttachTarget {
+    var deckId by mutableStateOf<String?>(null)
+}
 
 /** Everything you've scanned, ready to become a study set. */
 @Composable
@@ -70,7 +76,29 @@ fun BuildScreen() {
     var title by remember { mutableStateOf("") }
     var subject by remember { mutableStateOf(Store.subjects().firstOrNull().orEmpty()) }
     val decks by Store.decks.collectAsState()
-    var target by remember { mutableStateOf<String?>(null) }   // null: a new study set
+    var target by remember { mutableStateOf(AttachTarget.deckId) }   // null: a new study set
+    val attaching = target != null && target == AttachTarget.deckId
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    fun attach() {
+        val id = target ?: return
+        val pages = items.filterIsInstance<BasketItem.Page>()
+        scope.launch {
+            val info = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { dev.shugyo.build.BookText.attach(id, pages) }
+            }
+            info.onSuccess { i ->
+                pages.forEach { Basket.remove(it.id) }
+                AttachTarget.deckId = null
+                android.widget.Toast.makeText(
+                    context, "Attached. The set now has ${i.pages} book page${if (i.pages == 1) "" else "s"}. Run the deep check next.",
+                    android.widget.Toast.LENGTH_LONG,
+                ).show()
+                Nav.replace(Route.DeckHome(id))
+            }.onFailure {
+                android.widget.Toast.makeText(context, "Couldn't attach: ${it.message}", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
     val targetDeck = decks.firstOrNull { it.id == target }
     val importers = rememberImporters(onAdded = {})
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -205,7 +233,9 @@ fun BuildScreen() {
                     if (targetDeck != null) {
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "These pages join \"${targetDeck.title}\" as more objectives, terms and questions. Your progress there is kept.",
+                            "📖 Attach as the book: saves these pages as the text of \"${targetDeck.title}\" without making new " +
+                                "objectives. Its deep check then fills every gap from them and fact-checks against them.\n" +
+                                "⚔️ Add to the set: builds these pages into it as more objectives, terms and questions.",
                             color = Faint, fontSize = 13.sp,
                         )
                     }
@@ -255,12 +285,27 @@ fun BuildScreen() {
                 Spacer(Modifier.height(8.dp))
                 BigButton("Open Settings", { Nav.go(Route.Settings) }, Modifier.fillMaxWidth(), color = Gold, textColor = Ink)
             } else {
-                BigButton(
-                    if (targetDeck != null) "⚔️ Add to my study set" else "⚔️ Build my study set",
-                    { startBuild() },
-                    Modifier.fillMaxWidth(),
-                    enabled = items.isNotEmpty(),
-                )
+                val hasPages = items.any { it is BasketItem.Page }
+                if (targetDeck != null && attaching) {
+                    BigButton("📖 Attach as the book for this set", { attach() }, Modifier.fillMaxWidth(), color = Gold, textColor = Ink, enabled = hasPages)
+                    Spacer(Modifier.height(8.dp))
+                    GhostButton("⚔️ Add as new objectives instead", { startBuild() }, Modifier.fillMaxWidth(), enabled = items.isNotEmpty())
+                } else {
+                    BigButton(
+                        if (targetDeck != null) "⚔️ Add to my study set" else "⚔️ Build my study set",
+                        { startBuild() },
+                        Modifier.fillMaxWidth(),
+                        enabled = items.isNotEmpty(),
+                    )
+                    if (targetDeck != null) {
+                        Spacer(Modifier.height(8.dp))
+                        GhostButton("📖 Just attach as the book (no new cards)", { attach() }, Modifier.fillMaxWidth(), enabled = hasPages)
+                    }
+                }
+                if (targetDeck != null && !hasPages && items.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text("Photos and snaps can't be attached as text. Scan the pages in the textbook browser instead.", color = Faint, fontSize = 12.sp)
+                }
             }
         }
     }

@@ -18,6 +18,8 @@ sealed interface Route {
     data class Notes(val deckId: String, val tab: Int = 0) : Route
     data class Battle(val deckId: String, val objectiveId: String = "") : Route
     data class Codex(val deckId: String) : Route
+    /** What the deep check found and fixed, and how well each objective is covered. */
+    data class Report(val deckId: String) : Route
     data object Partner : Route
 }
 

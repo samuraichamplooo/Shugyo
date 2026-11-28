@@ -312,7 +312,7 @@ object Builder {
     }
 
     /** A set's notes as plain text, for improving a set whose reading wasn't kept. */
-    private fun deckText(d: Deck): String {
+    internal fun deckText(d: Deck): String {
         val sb = StringBuilder()
         sb.append(d.title).append('\n').append(d.overview).append("\n\n")
         for (s in d.sections) {
@@ -368,7 +368,7 @@ object Builder {
      * One AI request, reusing a saved answer when this exact step already finished before.
      * Null if the answer came out unreadable twice.
      */
-    private suspend fun step(
+    internal suspend fun step(
         kind: String,
         system: String,
         user: String,
@@ -388,10 +388,7 @@ object Builder {
             }
         }
         for (attempt in 1..2) {
-            val raw = Ai.ask(
-                system, user, images, maxTokens = maxTokens, json = true, quick = false,
-                cancelled = cancelled, onStatus = onStatus, onProgress = onChars,
-            )
+            val raw = askPatiently(system, user, images, maxTokens, cancelled, onStatus, onChars)
             val obj = JsonFix.parse(raw)
             if (obj != null) {
                 try {
@@ -407,8 +404,45 @@ object Builder {
         return null
     }
 
+    /**
+     * Asks the AI, and when the free tier says "busy" or "limit reached" (per-minute limits reset
+     * quickly), waits a minute and asks again, up to 3 times, before giving up.
+     */
+    private suspend fun askPatiently(
+        system: String,
+        user: String,
+        images: List<AiImage>,
+        maxTokens: Int,
+        cancelled: () -> Boolean,
+        onStatus: (String) -> Unit,
+        onChars: (Int) -> Unit,
+    ): String {
+        var waits = 0
+        while (true) {
+            try {
+                return Ai.ask(
+                    system, user, images, maxTokens = maxTokens, json = true, quick = false,
+                    cancelled = cancelled, onStatus = onStatus, onProgress = onChars,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val m = (e.message ?: "").lowercase()
+                val worthWaiting = listOf("limit", "busy", "overloaded", "took too long", "isn't answering", "quota")
+                    .any { it in m }
+                if (!worthWaiting || waits >= 3) throw e
+                waits++
+                for (s in 60 downTo 1) {
+                    if (cancelled()) throw CancellationException("cancelled")
+                    onStatus("The AI's free limit needs a short break. Trying again in ${s}s… ($waits of 3)")
+                    kotlinx.coroutines.delay(1000)
+                }
+            }
+        }
+    }
+
     /** The error to show when a build stops part-way, saying that finished steps are kept. */
-    private fun stopped(e: Exception, done: Int, total: Int): AiException {
+    internal fun stopped(e: Exception, done: Int, total: Int): AiException {
         val why = e.message ?: "The AI didn't answer."
         return AiException(
             if (done > 0) "$why\n\n$done of $total steps are saved. Tap Build again to continue from there."
@@ -744,7 +778,7 @@ object Builder {
     }
 
     /** A question as the AI wrote it, checked and tidied. Null if it can't be used. */
-    private fun clean(q: JSONObject, id: String, ref: (String) -> String): Question? {
+    internal fun clean(q: JSONObject, id: String, ref: (String) -> String): Question? {
         val prompt = q.str("prompt")
         var type = q.str("type").lowercase()
         var choices = q.strList("choices")

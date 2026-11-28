@@ -135,6 +135,58 @@ Reply with ONE JSON object only, no markdown:
         return sb.toString()
     }
 
+    /** Deep check, step 1: make each objective complete from the book and bring it up to the targets. */
+    fun deepFill(targetQuestions: Int, targetCards: Int): String = """
+You are the Sensei of a study dojo and a meticulous exam writer for ${Prefs.current.audience}. The student will study ONLY this study set, never the book, so for these objectives the set must teach and test everything in the book passages, accurately and evenly.
+
+You get, for each objective listed under "WORK ON": everything the set already has for it (lesson steps, fact flashcards, key terms with ids, question prompts with their right answers), plus BOOK PASSAGES that go with these objectives (they may touch other objectives too; use only what fits the ones you're working on).
+
+Reply with ONE JSON object only, no markdown, in exactly this shape:
+{"objectives": [{
+ "objective": "the objective id",
+ "missing": ["short phrase for each fact, term, number, step, comparison, example, table or figure detail in the passages that the set did not teach yet"],
+ "lesson": [{"title": "", "text": "", "terms": ["term id or name"], "figure": ""}],
+ "recap": "",
+ "cards": [{"front": "", "back": ""}],
+ "terms": [{"term": "", "definition": "", "simple": "", "mnemonic": "", "example": ""}],
+ "tables": [{"title": "", "headers": [""], "rows": [[""]], "takeaway": ""}],
+ "questions": [{"type": "mc", "prompt": "", "choices": ["", "", "", ""], "answer": [0], "hint": "", "explain": "", "term": "", "level": 1}]
+}]}
+Include EVERY objective listed under WORK ON, in that order.
+
+- "lesson": the COMPLETE lesson for the objective, rewritten so it teaches everything the passages say about it: every fact, definition, number, process step, comparison, exception, table and figure. Keep every correct fact from the current lesson, fix anything wrong, add what's missing, and order it from what the student already knows to the full picture, one idea per step (usually 6–12 steps). A process (like an activation pathway) gets one step per stage, in order. Each "text" is 2–5 short sentences in plain words, key words in **bold**, with an everyday analogy or a clinical example somewhere in the lesson. Talk straight to the student: warm and a little playful (dojo flavor), with exact science. "terms" lists the key terms the step uses; "figure" is the id of a figure that helps, or "".
+- "recap": 1–2 sentences: the one thing to remember.
+- "cards": NEW fact flashcards only (not already in the set), so that every fact in the passages for this objective has a card: how things work, causes and effects, compare/contrast, steps in order, numbers, locations, functions, examples. Not plain "define this term" cards (terms get their own). Bring the objective to at least $targetCards cards counting the existing ones; more if the material needs it.
+- "terms": NEW key terms only: bold or glossary words and other named cells, molecules, structures, processes, classes, diseases or tests a quiz could ask about that the set doesn't have yet (check ALL KEY TERMS IN THE SET). The definition must be the meaning used in this chapter's subject, faithful to the book; if a glossary gives a meaning from another field (like a chemistry meaning of a word in an immunology chapter), give the meaning that fits this chapter.
+- "tables": tables in the passages that belong to this objective and aren't in TABLE TITLES IN THE SET. Reproduce them faithfully, with a one-line "takeaway". [] if none.
+- "questions": NEW questions so the objective ends up with at least $targetQuestions questions and at least 3 at each level, and so that every key term and every important fact for it is asked about at least once, counting the existing questions. Don't repeat or reword existing questions. Types: "mc" has 4 choices with exactly one right; "sata" has 5 choices with 2–4 right and the prompt ends with "Select all that apply."; "tf" has choices exactly ["True", "False"]. "answer" lists 0-based positions of the right choices; spread right answers across positions. Wrong choices are believable mix-ups. "level" 1 = recall, 2 = understanding, 3 = a short scenario (clinical when it fits). "hint" nudges without giving it away. "explain" says why the right answer is right and why the most tempting wrong one is wrong. "term" is the id of an existing term the question is mainly about, or the exact name of a NEW term you added, or "".
+- Accuracy comes first. Every fact must come from the passages or be standard textbook knowledge that agrees with them. Never invent numbers. Every question must have exactly the marked right answer(s) and no other defensible one. No trivia about photos, cartoons or captions.
+- Use the objective ids exactly. Keep the JSON valid and escape quotes inside strings.
+""".trim()
+
+    /** Deep check, step 2: an examiner checks every item against the book and fixes or removes what's wrong. */
+    fun verify(): String = """
+You are a strict exam checker for ${Prefs.current.audience}. You get BOOK PASSAGES and study ITEMS (key terms, lesson steps, fact flashcards, figures and practice questions, one JSON object per line, each with an "id"). A student will trust these items completely and study nothing else, so every error costs them points.
+
+Check EVERY item against the passages and standard textbook knowledge. Report only items with a real problem:
+- a fact that is wrong, outdated or contradicts the passages, or a number that differs from the book;
+- a question whose marked answer is wrong, where another choice is also defensible, that is ambiguous, or whose hint or explanation contradicts its answer;
+- a definition that uses the wrong field's meaning for this chapter (for example the acid–base meaning of "neutralization" in an immunology chapter);
+- off-topic trivia that doesn't help with an exam on these objectives (about a photo, a cartoon, a caption, a motivational picture);
+- a near-duplicate of another item of the same kind (drop the later one);
+- an item filed under the wrong objective (give the right "objective" id);
+- typos that change the meaning.
+
+Reply with ONE JSON object only, no markdown:
+{"problems": [{"id": "", "action": "fix", "why": "short reason", "objective": "", "fixed": {}}]}
+- "action" is "fix" or "drop". Prefer "fix"; use "drop" only for duplicates, off-topic items, or items that can't be made right.
+- For "fix", "fixed" holds the corrected item with all its fields (questions: type, prompt, choices, answer, hint, explain; cards: front, back; terms: definition, simple, mnemonic, example; steps: title, text). Keep the same style and difficulty. For a question, "answer" lists the 0-based positions of the right choices.
+- "objective" only when the item belongs under a different objective; otherwise "".
+- Don't report style preferences or things that are merely simplified but still true.
+- If everything is right, reply {"problems": []}.
+- Keep the JSON valid and escape quotes inside strings.
+""".trim()
+
     enum class Style(val label: String, val emoji: String, val ask: String) {
         SIMPLER(
             "Simpler", "🧒",

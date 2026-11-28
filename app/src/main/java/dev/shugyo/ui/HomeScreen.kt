@@ -84,7 +84,7 @@ fun HomeScreen(loaded: Boolean) {
                             CircularProgressIndicator(Modifier.padding(end = 14.dp), color = Gold)
                             Column {
                                 Text(
-                                    (if (run.upgrade) "Upgrading a study set… " else "Building your study set… ") + "${(run.fraction * 100).toInt()}%",
+                                    (if (run.upgrade) "Deep checking a study set… " else "Building your study set… ") + "${(run.fraction * 100).toInt()}%",
                                     color = Paper, fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(run.status, color = Faint, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

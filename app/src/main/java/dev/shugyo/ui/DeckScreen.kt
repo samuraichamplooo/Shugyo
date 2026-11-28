@@ -80,9 +80,18 @@ fun DeckScreen(deckId: String) {
                         menu = false
                         renaming = true
                     })
-                    DropdownMenuItem(text = { Text("✨ Add lessons & more cards") }, onClick = {
+                    DropdownMenuItem(text = { Text("🔍 Deep check & fill gaps") }, onClick = {
                         menu = false
                         BuildRunner.upgrade(context, deck.id)
+                    })
+                    DropdownMenuItem(text = { Text("📊 Coverage report") }, onClick = {
+                        menu = false
+                        Nav.go(Route.Report(deck.id))
+                    })
+                    DropdownMenuItem(text = { Text("📖 Attach book pages") }, onClick = {
+                        menu = false
+                        AttachTarget.deckId = deck.id
+                        Nav.go(Route.Browser)
                     })
                     DropdownMenuItem(text = { Text("📤 Export set (for a coverage check)") }, onClick = {
                         menu = false
@@ -147,43 +156,27 @@ fun DeckScreen(deckId: String) {
                                 Modifier.size(22.dp), color = Gold, strokeWidth = 3.dp,
                             )
                             Spacer(Modifier.width(10.dp))
-                            Text("✨ Upgrading this set… ${(run.fraction * 100).toInt()}%", color = Paper, fontWeight = FontWeight.SemiBold)
+                            Text("🔍 Deep checking this set… ${(run.fraction * 100).toInt()}%", color = Paper, fontWeight = FontWeight.SemiBold)
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(run.status, color = Faint, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.height(8.dp))
                         Bar(run.fraction, Gold)
                         Spacer(Modifier.height(6.dp))
-                        Text("You can leave the app; it keeps going.", color = Faint, fontSize = 12.sp)
+                        Text("It takes a while for a whole chapter. You can leave the app; it keeps going.", color = Faint, fontSize = 12.sp)
                     }
                 }
             } else if (run.upgrade && run.error.isNotEmpty()) {
                 item {
                     InkCard(color = BadDeep, border = Bad.copy(alpha = 0.4f)) {
-                        Text("The upgrade didn't finish", color = Bad, fontWeight = FontWeight.Bold)
+                        Text("The deep check didn't finish", color = Bad, fontWeight = FontWeight.Bold)
                         Text(run.error, color = Soft, fontSize = 14.sp)
                         Spacer(Modifier.height(8.dp))
-                        GhostButton("Try again (finished steps are kept)", { BuildRunner.clear(); BuildRunner.upgrade(context, deck.id) })
+                        GhostButton("Continue (finished steps are kept)", { BuildRunner.clear(); BuildRunner.upgrade(context, deck.id) })
                     }
                 }
-            } else if (!deck.hasLessons || deck.cards.isEmpty()) {
-                item {
-                    InkCard(border = Gold.copy(alpha = 0.45f)) {
-                        Text("✨ Make this set complete", color = Gold, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "Adds a step-by-step lesson for every objective, 5–10 extra flashcards each, and more practice " +
-                                "questions where there are few. Takes a few minutes and keeps going in the background.",
-                            color = Soft, fontSize = 14.sp,
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        BigButton(
-                            if (run.running) "Another set is being built…" else "Upgrade this set",
-                            { BuildRunner.upgrade(context, deck.id) },
-                            Modifier.fillMaxWidth(), color = Gold, textColor = Ink, enabled = !run.running,
-                        )
-                    }
-                }
+            } else {
+                item { DeepCheckCard(deck, busy = run.running) { BuildRunner.upgrade(context, deck.id) } }
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -319,6 +312,57 @@ private fun ModeTile(
         if (badge.isNotBlank()) {
             Spacer(Modifier.height(10.dp))
             Pill(badge, color)
+        }
+    }
+}
+
+/** The deep check: what it does, whether the book is attached, and how covered the set is now. */
+@Composable
+private fun DeepCheckCard(deck: dev.shugyo.data.Deck, busy: Boolean, onRun: () -> Unit) {
+    val version by Store.version.collectAsState()
+    val info = remember(deck.id, version) { dev.shugyo.build.BookText.info(deck.id) }
+    val report = remember(deck.id, version) { dev.shugyo.build.DeepCheck.loadReport(deck.id) }
+    val complete = remember(deck) { dev.shugyo.build.DeepCheck.coverage(deck).values.count { it.complete } }
+    InkCard(border = Gold.copy(alpha = 0.45f)) {
+        Text("🔍 Deep check", color = Gold, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+        Spacer(Modifier.height(4.dp))
+        if (report == null) {
+            Text(
+                "Makes this set complete and accurate. It fills every objective from the book (a full lesson, " +
+                    "flashcards, key terms, tables and at least ${dev.shugyo.build.DeepCheck.TARGET_QUESTIONS} questions each), " +
+                    "then fact-checks every card and question and fixes or removes anything wrong.",
+                color = Soft, fontSize = 14.sp,
+            )
+        } else {
+            val whenText = java.text.SimpleDateFormat("MMM d, h:mm a", java.util.Locale.getDefault())
+                .format(java.util.Date(report.optLong("time")))
+            Text("Last checked $whenText.", color = Soft, fontSize = 14.sp)
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "$complete of ${deck.objectives.size} objectives fully covered",
+            color = if (complete == deck.objectives.size) Good else Paper, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            if (info.pages > 0) "📖 Book attached: ${info.pages} page${if (info.pages == 1) "" else "s"}, ${info.chars / 1000}k characters"
+            else "📖 No book pages attached. For the most accurate check, attach the chapter's pages first.",
+            color = if (info.pages > 0) Good else Gold, fontSize = 13.sp,
+        )
+        Spacer(Modifier.height(10.dp))
+        BigButton(
+            when {
+                busy -> "Another set is being built…"
+                report == null -> "Run deep check"
+                else -> "Run deep check again"
+            },
+            onRun, Modifier.fillMaxWidth(), color = Gold, textColor = Ink, enabled = !busy,
+        )
+        Spacer(Modifier.height(8.dp))
+        Row {
+            GhostButton("📖 Attach pages", { AttachTarget.deckId = deck.id; Nav.go(Route.Browser) }, Modifier.weight(1f))
+            Spacer(Modifier.width(8.dp))
+            GhostButton("📊 Report", { Nav.go(Route.Report(deck.id)) }, Modifier.weight(1f))
         }
     }
 }

@@ -95,14 +95,14 @@ object BuildRunner {
         }
     }
 
-    /** Adds lessons, fact cards and questions to a set built earlier. */
+    /** The deep check: fills every objective from the book and fact-checks the whole set. */
     fun upgrade(context: android.content.Context, deckId: String) {
         if (_state.value.running) return
         _state.value = State(running = true, status = "Getting ready…", fraction = 0.01f, upgrade = true, upgradeDeck = deckId)
         dev.shugyo.BuildService.start(context)
         job = scope.launch {
             try {
-                val deck = Builder.upgrade(
+                val deck = dev.shugyo.build.DeepCheck.run(
                     deckId,
                     onUpdate = { s, f -> if (_state.value.running) _state.value = _state.value.copy(status = s, fraction = f) },
                     cancelled = { job?.isCancelled == true },
@@ -162,6 +162,7 @@ fun Root(activity: Activity) {
                 is Route.Notes -> NotesScreen(route.deckId, route.tab)
                 is Route.Battle -> BattleScreen(route.deckId, route.objectiveId)
                 is Route.Codex -> CodexScreen(route.deckId)
+                is Route.Report -> ReportScreen(route.deckId)
                 Route.Partner -> Screen("Your partner") { StarterPicker(Modifier.weight(1f)) { Nav.back() } }
             }
         }
