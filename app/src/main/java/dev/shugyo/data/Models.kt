@@ -85,6 +85,20 @@ data class Question(
         }
 }
 
+private val POSITIONAL = Regex("\\b(all|none|both) of the (above|these)\\b|\\b[a-d] (and|or) [a-d]\\b", RegexOption.IGNORE_CASE)
+private val LETTER_REF = Regex("\\b(option|choice|answer) [a-d]\\b|\\([a-d]\\)", RegexOption.IGNORE_CASE)
+
+/**
+ * The same question with its choices in a fresh random order, so the right answer isn't always in the same
+ * spot. True/false stays True, False; questions whose wording depends on the order are left as they are.
+ */
+fun Question.shuffledChoices(rnd: kotlin.random.Random = kotlin.random.Random): Question {
+    if (type == QType.TF || choices.size < 3) return this
+    if (choices.any { POSITIONAL.containsMatchIn(it) } || LETTER_REF.containsMatchIn(explain + " " + hint)) return this
+    val order = choices.indices.shuffled(rnd)
+    return copy(choices = order.map { choices[it] }, answer = answer.map { order.indexOf(it) }.sorted())
+}
+
 /** A study set: usually one chapter (or part of one). */
 data class Deck(
     val id: String,

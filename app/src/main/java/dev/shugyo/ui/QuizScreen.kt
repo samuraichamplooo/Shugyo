@@ -1,5 +1,7 @@
 package dev.shugyo.ui
 
+import dev.shugyo.data.shuffledChoices
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -118,7 +120,7 @@ fun QuizScreen(deckId: String, objectiveId: String, missedOnly: Boolean) {
                 val from = if (onlyMissed && missedPool.isNotEmpty()) missedPool else pool
                 BigButton(
                     "Start", {
-                        val shuffled = from.shuffled()
+                        val shuffled = from.shuffled().map { it.shuffledChoices() }
                         start(if (count == 0) shuffled else shuffled.take(count))
                     },
                     Modifier.fillMaxWidth(), enabled = from.isNotEmpty(),

@@ -106,9 +106,12 @@ object DeepCheck {
         }
     }
 
+    private enum class Mode { FILL, TOPUP, SWEEP }
+
     /**
-     * [topUpOnly]: after a check, works only on the objectives still short of the targets (much quicker).
-     * A full check also tops up any objective still short at the end, so it normally finishes with all of them covered.
+     * A full check: tidy, fill every objective, sweep the whole book for anything missed, fact-check everything,
+     * then top up any objective still short. [topUpOnly] ("Finish & re-check") skips the full fill: it sweeps the
+     * book, tops up what's short and fact-checks everything again, keeping the lessons as they are.
      */
     suspend fun run(
         deckId: String,
@@ -126,13 +129,15 @@ object DeepCheck {
         val log = Log()
         val before = coverage(start)
 
-        onUpdate("Tidying the set: duplicates and links…", 0.01f)
+        onUpdate("Tidying the set: repeats and links…", 0.01f)
         var deck = tidy(start, log)
         val passages = Passages(if (usedBook) book else Builder.deckText(start), deck)
         val order = deck.objectives.map { it.id }
+        val sections = if (usedBook) sections(book) else emptyList()
         val used = ArrayList<File>()
         var done = 0
-        var total = 0
+        var total = (if (topUpOnly) 0 else order.chunked(FILL_BATCH).size) + sections.size + 1 + order.chunked(VERIFY_BATCH).size
+        fun at() = 0.02f + 0.95f * done / maxOf(total, done + 1)
         fun range(batch: List<String>): String {
             val x = order.indexOf(batch.first()) + 1
             val y = order.indexOf(batch.last()) + 1
@@ -141,17 +146,16 @@ object DeepCheck {
         val where = if (usedBook) "the book" else "the set's notes"
 
         /** Fills [batch]; an objective the answer skipped (or left empty) gets a turn of its own. */
-        suspend fun fillBatch(batch: List<String>, topUp: Boolean, at: () -> Float) {
+        suspend fun fillBatch(batch: List<String>, mode: Mode) {
             val r = range(batch)
-            onUpdate(
-                if (topUp) "Topping up objective $r: more cards and questions…" else "Filling gaps from $where: objective $r of ${order.size}…",
-                at(),
-            )
+            val topUp = mode == Mode.TOPUP
+            onUpdate(if (topUp) "Topping up objective $r…" else "Filling gaps from $where: objective $r of ${order.size}…", at())
+            val limits = if (topUp) coverage(deck).filterKeys { it in batch }.mapValues { need(it.value) } else null
             val got = fill(deck, batch, passages, topUp, used, cancelled, { onUpdate(it, at()) }) { c ->
-                onUpdate("Writing lessons, cards and questions for objective $r… (${c / 1000}k characters)", at())
+                onUpdate("Writing for objective $r… (${c / 1000}k characters)", at())
             }
             val answered = got.filter { it.str("objective") in batch }.associateBy { it.str("objective") }
-            deck = applyFill(deck, answered.values.toList(), ids, log)
+            deck = applyFill(deck, answered.values.toList(), ids, log, mode, limits)
             for (oid in batch) {
                 val a = answered[oid]
                 val empty = a == null || objects(a.optJSONArray("lesson")).isEmpty() && objects(a.optJSONArray("questions")).isEmpty() &&
@@ -162,15 +166,14 @@ object DeepCheck {
                 val single = fill(deck, listOf(oid), passages, topUp, used, cancelled, { onUpdate(it, at()) }) { c ->
                     onUpdate("Writing objective $one… (${c / 1000}k characters)", at())
                 }.firstOrNull { it.str("objective") == oid }
-                if (single == null) log.skipped.add(oid) else deck = applyFill(deck, listOf(single), ids, log)
+                if (single == null) log.skipped.add(oid) else deck = applyFill(deck, listOf(single), ids, log, mode, limits)
             }
         }
 
-        /** Fact-checks [batch]; with [only], just those items (new ones from a top-up). */
-        suspend fun verifyBatch(batch: List<String>, only: Set<String>?, at: () -> Float) {
+        suspend fun verifyBatch(batch: List<String>) {
             val r = range(batch)
             onUpdate("Fact-checking every card and question: objective $r of ${order.size}…", at())
-            val list = items(deck, batch, first = batch.first() == order.first(), only = only)
+            val list = items(deck, batch, first = batch.first() == order.first(), book = book)
             if (list.isEmpty()) return
             val got = Builder.step(
                 "v", Prompts.verify(), verifyUser(deck, batch, list, passages.forObjectives(batch, 20_000, 36_000)),
@@ -181,46 +184,50 @@ object DeepCheck {
             deck = applyFixes(deck, objects(got?.optJSONArray("problems")), list.size, log)
         }
 
+        suspend fun topUpRound() {
+            val cov = coverage(deck)
+            val thin = order.filter { cov[it]?.complete != true }
+            if (thin.isEmpty()) return
+            val batches = thin.chunked(FILL_BATCH)
+            total += batches.size - 1
+            for (batch in batches) {
+                fillBatch(batch, Mode.TOPUP)
+                done++
+            }
+        }
+
         try {
-            val mainEnd = if (topUpOnly) 0.02f else 0.85f
             if (!topUpOnly) {
-                val fillBatches = order.chunked(FILL_BATCH)
-                val verifyBatches = order.chunked(VERIFY_BATCH)
-                total = fillBatches.size + verifyBatches.size
-                fun frac() = 0.02f + (mainEnd - 0.02f) * done / total
-                for (batch in fillBatches) {
-                    fillBatch(batch, false) { frac() }
-                    done++
-                }
-                for (batch in verifyBatches) {
-                    verifyBatch(batch, null) { frac() }
+                for (batch in order.chunked(FILL_BATCH)) {
+                    fillBatch(batch, Mode.FILL)
                     done++
                 }
             }
-            // Top up whatever is still short (the fact-check can remove a few items), checking the new items too.
-            val rounds = if (topUpOnly) 3 else 2
-            for (round in 0 until rounds) {
+            // Read the whole book once more, a section at a time, for anything the set still doesn't teach.
+            for ((i, sec) in sections.withIndex()) {
+                onUpdate("Reading the book for anything missed: part ${i + 1} of ${sections.size}…", at())
+                val got = Builder.step(
+                    "w", Prompts.sweep(), sweepUser(deck, sec), emptyList(), 24_000, cancelled, used,
+                    onStatus = { onUpdate(it, at()) },
+                    onChars = { c -> onUpdate("Adding what part ${i + 1} of the book teaches… (${c / 1000}k characters)", at()) },
+                )
+                deck = applyFill(deck, objects(got?.optJSONArray("additions")), ids, log, Mode.SWEEP, null)
+                done++
+            }
+            topUpRound()
+            for (batch in order.chunked(VERIFY_BATCH)) {
+                verifyBatch(batch)
+                done++
+            }
+            // The fact-check can remove a few items: top those objectives up again and check them.
+            for (round in 0 until 2) {
                 val cov = coverage(deck)
                 val thin = order.filter { cov[it]?.complete != true }
                 if (thin.isEmpty()) break
-                val fills = thin.chunked(FILL_BATCH)
-                val checks = thin.chunked(VERIFY_BATCH)
-                val steps = fills.size + checks.size
-                total += steps
-                var k = 0
-                fun frac() = mainEnd + (0.97f - mainEnd) * (round + k.toFloat() / steps) / rounds
-                val beforeIds = itemIds(deck)
-                val oldLessons = deck.objectives.associate { it.id to it.lesson }
-                for (batch in fills) {
-                    fillBatch(batch, true) { frac() }
-                    k++
-                    done++
-                }
-                val fresh = HashSet(itemIds(deck) - beforeIds)
-                deck.objectives.filter { it.id in thin && it.lesson != oldLessons[it.id] }.forEach { fresh.add("s:${it.id}") }
-                for (batch in checks) {
-                    verifyBatch(batch, fresh) { frac() }
-                    k++
+                total += thin.chunked(FILL_BATCH).size + thin.chunked(VERIFY_BATCH).size
+                topUpRound()
+                for (batch in thin.chunked(VERIFY_BATCH)) {
+                    verifyBatch(batch)
                     done++
                 }
             }
@@ -245,6 +252,69 @@ object DeepCheck {
         deck
     }
 
+    /** The book cut into parts for the sweep: one page each, long pages cut at headings into ~16k pieces. */
+    private fun sections(book: String): List<String> {
+        val pages = ArrayList<String>()
+        val cur = StringBuilder()
+        for (line in book.split('\n')) {
+            if (line.trimStart().startsWith("=== Page") && cur.isNotBlank()) {
+                pages.add(cur.toString())
+                cur.setLength(0)
+            }
+            cur.append(line).append('\n')
+        }
+        if (cur.isNotBlank()) pages.add(cur.toString())
+        val out = ArrayList<String>()
+        for (p in pages) {
+            if (p.length <= 18_000) {
+                out.add(p)
+                continue
+            }
+            val piece = StringBuilder()
+            for (c in Passages.split(p)) {
+                if (piece.length + c.length > 16_000 && piece.isNotEmpty()) {
+                    out.add(piece.toString())
+                    piece.setLength(0)
+                }
+                piece.append(c)
+            }
+            if (piece.isNotBlank()) out.add(piece.toString())
+        }
+        return out
+    }
+
+    private fun sweepUser(d: Deck, section: String): String {
+        val sb = StringBuilder()
+        sb.append("OBJECTIVES:\n")
+        d.objectives.forEach { sb.append("- ").append(it.id).append(": ").append(it.text).append('\n') }
+        sb.append("\nWHAT THE SET TEACHES:\n")
+        for (o in d.objectives) {
+            sb.append("[").append(o.id).append("]\n")
+            if (o.lesson.isNotEmpty()) {
+                sb.append("  Lesson: ")
+                sb.append(o.lesson.joinToString(" | ") { b -> b.title + " — " + b.text.replace("**", "").take(160) }).append('\n')
+            }
+            val cards = d.cardsFor(o)
+            if (cards.isNotEmpty()) sb.append("  Cards: ").append(cards.joinToString("; ") { it.front.take(110) }).append('\n')
+        }
+        sb.append("KEY TERMS: ").append(d.terms.joinToString("; ") { it.term }).append('\n')
+        sb.append("TABLE TITLES: ").append(d.tables.joinToString("; ") { it.title }.ifBlank { "none" }).append('\n')
+        sb.append("FIGURES: ").append(d.figures.joinToString("; ") { "${it.id}: ${it.caption.take(90)}" }.ifBlank { "none" }).append('\n')
+        sb.append("\nSECTION OF THE BOOK:\n").append(section)
+        sb.append("\n\nNow list what's missing as JSON.")
+        return sb.toString()
+    }
+
+    /** What an objective still lacks (as counts), used to aim a top-up and to cap it. */
+    private class Need(val lesson: Boolean, val cards: Int, val questions: Int, val levels: IntArray)
+
+    private fun need(c: Cov) = Need(
+        c.steps < 4,
+        (TARGET_CARDS - c.cards).coerceAtLeast(0),
+        (TARGET_QUESTIONS - c.questions).coerceAtLeast(0),
+        intArrayOf((3 - c.l1).coerceAtLeast(0), (3 - c.l2).coerceAtLeast(0), (3 - c.l3).coerceAtLeast(0)),
+    )
+
     /** Ids of every question, card and term, as the fact-check names them. */
     private fun itemIds(d: Deck): Set<String> =
         d.questions.map { "q:${it.id}" }.toSet() + d.cards.map { "c:${it.id}" } + d.terms.map { "t:${it.id}" }
@@ -256,6 +326,9 @@ object DeepCheck {
         if (c.cards < TARGET_CARDS) parts.add("${TARGET_CARDS - c.cards} more fact cards")
         if (c.questions < TARGET_QUESTIONS) parts.add("${TARGET_QUESTIONS - c.questions} more questions in total")
         listOf(1 to c.l1, 2 to c.l2, 3 to c.l3).forEach { (lvl, n) -> if (n < 3) parts.add("${3 - n} more level-$lvl questions") }
+        if (c.cards >= TARGET_CARDS && c.questions >= TARGET_QUESTIONS && c.l1 >= 3 && c.l2 >= 3 && c.l3 >= 3) {
+            parts.add("no new cards or questions (it has plenty: return [] for both)")
+        }
         return if (parts.isEmpty()) "nothing required; add only what the passages still teach that the set lacks" else parts.joinToString("; ")
     }
 
@@ -290,7 +363,10 @@ object DeepCheck {
 
     private fun mentions(t: Term, text: String) = patterns(t).any { it.containsMatchIn(text) }
 
-    private val STOP = setOf("the", "a", "an", "of", "to", "and", "or", "is", "are", "in", "on", "for", "which", "what", "that", "this", "by", "with", "as", "following")
+    private val STOP = setOf(
+        "the", "a", "an", "of", "to", "and", "or", "is", "are", "in", "on", "for", "which", "what", "that", "this", "by", "with", "as",
+        "following", "select", "all", "apply", "true", "false", "best", "most", "describes", "describe",
+    )
 
     private fun words(s: String): Set<String> = Regex("[a-z0-9]+").findAll(s.lowercase()).map { it.value }.filter { it !in STOP }.toSet()
 
@@ -309,7 +385,7 @@ object DeepCheck {
             if (k.id == q.id || k.objective != q.objective || k.type != q.type) return@firstOrNull false
             val rk = rightText(k).map { norm(it) }.toSet()
             val sameAnswer = if (q.type == QType.TF) rk == rq else (rk intersect rq).isNotEmpty()
-            sameAnswer && jaccard(wq, words(k.prompt)) >= 0.8
+            sameAnswer && jaccard(wq, words(k.prompt)) >= 0.6
         }
     }
 
@@ -427,8 +503,9 @@ object DeepCheck {
         val sb = StringBuilder()
         val cov = coverage(d)
         if (topUp) {
-            sb.append("MODE: TOP-UP. These objectives already have lessons. Return \"lesson\": [] for an objective unless its NEEDS line asks for a complete lesson. ")
-                .append("Write at least what each NEEDS line lists (more is fine), plus anything the passages still teach that the set lacks.\n")
+            sb.append("MODE: TOP-UP. Write exactly what each objective's NEEDS line lists (at most 2 extra of each). ")
+                .append("When NEEDS asks for a complete lesson, return the WHOLE lesson in \"lesson\" (existing steps included, at least 5 steps, covering everything the passages say). ")
+                .append("Otherwise return \"lesson\": []. Don't add cards or questions an objective doesn't need.\n")
         }
         sb.append("WORK ON: ").append(batch.joinToString(", ")).append('\n')
         sb.append("TARGETS: each objective ends with at least $TARGET_QUESTIONS questions (at least 3 at each level) and at least $TARGET_CARDS fact cards.\n")
@@ -463,7 +540,7 @@ object DeepCheck {
         return sb.toString()
     }
 
-    private fun applyFill(d: Deck, answers: List<JSONObject>, ids: Ids, log: Log): Deck {
+    private fun applyFill(d: Deck, answers: List<JSONObject>, ids: Ids, log: Log, mode: Mode, limits: Map<String, Need>?): Deck {
         val terms = d.terms.toMutableList()
         val keyToId = HashMap<String, String>()
         terms.forEach { keyToId.putIfAbsent(termKey(it.term), it.id) }
@@ -503,8 +580,9 @@ object DeepCheck {
                 return keyToId[termKey(v)].orEmpty()
             }
 
-            // The lesson: replaced when the new one is complete, otherwise its new steps are added.
-            val steps = objects(a.optJSONArray("lesson")).mapNotNull { b ->
+            // The lesson: a full fill replaces it when the new one is complete; a top-up only when it's longer;
+            // the sweep slots its steps in after the step they follow.
+            val steps = objects(a.optJSONArray(if (mode == Mode.SWEEP) "steps" else "lesson")).mapNotNull { b ->
                 val text = b.str("text").trim()
                 if (text.isEmpty()) null
                 else Beat(
@@ -515,16 +593,29 @@ object DeepCheck {
             }
             var lesson = o.lesson
             if (steps.isNotEmpty()) {
-                if (steps.size >= maxOf(3, (o.lesson.size * 0.6).toInt())) {
-                    log.steps += (steps.size - o.lesson.size).coerceAtLeast(0)
-                    lesson = steps
-                } else {
-                    val titles = o.lesson.map { norm(it.title) }.toSet()
-                    val extra = steps.filter { norm(it.title) !in titles }
-                    lesson = o.lesson + extra
-                    log.steps += extra.size
+                val titles = o.lesson.map { norm(it.title) }.toSet()
+                val extra = steps.filter { norm(it.title) !in titles }
+                when {
+                    mode == Mode.SWEEP -> {
+                        val after = norm(a.str("after"))
+                        val at = o.lesson.indexOfFirst { after.isNotEmpty() && norm(it.title) == after }
+                        lesson = if (at < 0) o.lesson + extra else o.lesson.take(at + 1) + extra + o.lesson.drop(at + 1)
+                        log.steps += extra.size
+                    }
+                    mode == Mode.TOPUP && steps.size > o.lesson.size || mode == Mode.FILL && steps.size >= maxOf(3, (o.lesson.size * 0.6).toInt()) -> {
+                        log.steps += (steps.size - o.lesson.size).coerceAtLeast(0)
+                        lesson = steps
+                    }
+                    else -> {
+                        lesson = o.lesson + extra
+                        log.steps += extra.size
+                    }
                 }
             }
+            val limit = limits?.get(oid)
+            var cardRoom = if (limit == null) Int.MAX_VALUE else limit.cards + 2
+            var questionRoom = if (limit == null) Int.MAX_VALUE else limit.questions + 1
+            val levelRoom = limit?.levels?.copyOf()
             objectives[oid] = o.copy(
                 lesson = lesson,
                 recap = a.str("recap").trim().ifEmpty { o.recap },
@@ -533,6 +624,7 @@ object DeepCheck {
 
             val have = cards.filter { it.objective == oid }.map { words(it.front) }.toMutableList()
             for (c in objects(a.optJSONArray("cards"))) {
+                if (cardRoom <= 0) break
                 val front = c.str("front").trim()
                 val back = c.str("back").trim()
                 if (front.isEmpty() || back.isEmpty()) continue
@@ -540,6 +632,7 @@ object DeepCheck {
                 if (have.any { jaccard(it, w) >= 0.85 }) continue
                 cards.add(FactCard(ids.next("c"), front, back, oid))
                 have.add(w)
+                cardRoom--
                 log.cards++
             }
 
@@ -557,7 +650,13 @@ object DeepCheck {
                 q.put("objective", oid)
                 val clean = Builder.clean(q, ids.next("q")) { raw -> if (raw == oid) raw else termRef(raw) } ?: continue
                 if (duplicateOf(clean, questions) != null) continue
+                // A top-up takes what's needed: any question while the total is short, then only levels still short.
+                val lvl = clean.level - 1
+                val levelWanted = levelRoom != null && (levelRoom.getOrNull(lvl) ?: 0) > 0
+                if (questionRoom <= 0 && !levelWanted) continue
                 questions.add(clean)
+                questionRoom--
+                if (levelRoom != null && lvl in levelRoom.indices && levelRoom[lvl] > 0) levelRoom[lvl]--
                 log.questions++
             }
         }
@@ -570,16 +669,44 @@ object DeepCheck {
     // ---------------------------------------------------------------- 3. fact-check
 
     /** Every item for these objectives, one JSON object per line, with the id the checker answers with. */
-    private fun items(d: Deck, batch: List<String>, first: Boolean, only: Set<String>? = null): List<String> =
-        allItems(d, batch, first).filter { line ->
+    private fun items(d: Deck, batch: List<String>, first: Boolean, only: Set<String>? = null, book: String = ""): List<String> =
+        allItems(d, batch, first, book).filter { line ->
             if (only == null) true else {
                 val id = JSONObject(line).str("id")
                 id in only || id.startsWith("s:") && "s:${id.substringAfter(':').substringBeforeLast(':')}" in only
             }
         }
 
-    private fun allItems(d: Deck, batch: List<String>, first: Boolean): List<String> {
+    private val NUMBER = Regex("(?<![A-Za-z0-9])(\\d[\\d,.]*)\\s*(%|percent|times|days?|weeks?|months?|years?|hours?|daltons?|trillion|billion|million|thousand)?", RegexOption.IGNORE_CASE)
+    private val LETTERS = Regex("\\b(option|choice|answer) [a-d]\\b|\\([a-d]\\)", RegexOption.IGNORE_CASE)
+
+    /** Numbers in [text] that the book never mentions (as a whole number, with the same unit). */
+    private fun unknownNumbers(text: String, bookPlain: String): List<String> {
+        if (bookPlain.isEmpty()) return emptyList()
+        return NUMBER.findAll(text).mapNotNull { m ->
+            val n = m.groupValues[1].replace(",", "").trimEnd('.')
+            val unit = m.groupValues[2].lowercase()
+            if (n.isEmpty() || Regex("1[0-9]\\.\\d+").matches(n)) return@mapNotNull null   // section numbers like 13.3
+            if (unit.isEmpty() && (n.toIntOrNull() ?: 99) <= 12) return@mapNotNull null
+            val num = "(?<![\\d.])" + Regex.escape(n) + "(?![\\d])"
+            val unitPattern = when (unit) {
+                "" -> ""
+                "%", "percent" -> "\\s*(%|percent)"
+                else -> "\\s*" + Regex.escape(unit.removeSuffix("s")) + "s?"
+            }
+            val found = Regex(num + unitPattern, RegexOption.IGNORE_CASE).containsMatchIn(bookPlain) ||
+                // a table may give "Days" in its heading and the number in a cell
+                unit.isNotEmpty() && unit != "%" && unit != "percent" && Regex(num).containsMatchIn(bookPlain)
+            if (found) null else m.value.trim()
+        }.distinct().toList()
+    }
+
+    private fun flagged(o: JSONObject, flags: List<String>): String =
+        (if (flags.isEmpty()) o else o.put("flags", JSONArray(flags))).toString()
+
+    private fun allItems(d: Deck, batch: List<String>, first: Boolean, book: String): List<String> {
         val ids = batch.toSet()
+        val bookPlain = book.replace(",", "")
         val known = d.objectives.map { it.id }.toSet()
         val out = ArrayList<String>()
         for (t in d.terms) {
@@ -592,20 +719,31 @@ object DeepCheck {
         for (oid in batch) {
             val o = d.objective(oid) ?: continue
             o.lesson.forEachIndexed { i, b ->
-                out.add(JSONObject().put("id", "s:$oid:$i").put("kind", "step").put("objective", oid).put("title", b.title).put("text", b.text).toString())
+                val flags = unknownNumbers(b.text, bookPlain).map { "number not in the book: $it" }
+                out.add(flagged(JSONObject().put("id", "s:$oid:$i").put("kind", "step").put("objective", oid).put("title", b.title).put("text", b.text), flags))
             }
         }
         for (c in d.cards) if (c.objective in ids) {
-            out.add(JSONObject().put("id", "c:${c.id}").put("kind", "card").put("objective", c.objective).put("front", c.front).put("back", c.back).toString())
+            val flags = unknownNumbers(c.front + " " + c.back, bookPlain).map { "number not in the book: $it" }
+            out.add(flagged(JSONObject().put("id", "c:${c.id}").put("kind", "card").put("objective", c.objective).put("front", c.front).put("back", c.back), flags))
         }
         for (f in d.figures) if (f.objective in ids) {
             out.add(JSONObject().put("id", "f:${f.id}").put("kind", "figure").put("objective", f.objective).put("caption", f.caption).put("explain", f.explain).toString())
         }
         for (q in d.questions) if (q.objective in ids) {
+            val flags = ArrayList<String>()
+            // Wrong choices may hold made-up numbers on purpose; check the prompt, the right answers and the explanation.
+            unknownNumbers(q.prompt + " " + q.answer.mapNotNull { q.choices.getOrNull(it) }.joinToString(" ") + " " + q.explain, bookPlain)
+                .forEach { flags.add("number not in the book: $it") }
+            if (q.type == QType.SATA && q.answer.size >= q.choices.size) flags.add("every choice is marked right")
+            if (LETTERS.containsMatchIn(q.explain + " " + q.hint)) flags.add("explanation names a choice by letter")
             out.add(
-                JSONObject().put("id", "q:${q.id}").put("kind", "question").put("objective", q.objective).put("type", q.type)
-                    .put("prompt", q.prompt).put("choices", JSONArray(q.choices)).put("answer", JSONArray(q.answer))
-                    .put("hint", q.hint).put("explain", q.explain).toString()
+                flagged(
+                    JSONObject().put("id", "q:${q.id}").put("kind", "question").put("objective", q.objective).put("type", q.type)
+                        .put("prompt", q.prompt).put("choices", JSONArray(q.choices)).put("answer", JSONArray(q.answer))
+                        .put("hint", q.hint).put("explain", q.explain),
+                    flags,
+                )
             )
         }
         return out

@@ -164,6 +164,35 @@ Include EVERY objective listed under WORK ON, in that order.
 - Use the objective ids exactly. Keep the JSON valid and escape quotes inside strings.
 """.trim()
 
+    /** Deep check: reads the book one section at a time and adds whatever the set doesn't teach yet. */
+    fun sweep(): String = """
+You make sure a study set leaves nothing out. A student for ${Prefs.current.audience} will study ONLY this set, never the book. You get one SECTION of the textbook, the set's OBJECTIVES (with ids), and WHAT THE SET TEACHES (lesson steps, flashcard fronts, key terms, tables and figures).
+
+Find every fact, definition, number, process step, comparison, exception, example, table row, figure detail and clinical note (Medical Moments, NCLEX notes, case files, boxed features) in this SECTION that a test could ask about and that the set does not teach, or only mentions vaguely. Skip page numbers, navigation text, image credits and the small talk in video transcripts.
+
+Reply with ONE JSON object only, no markdown:
+{"additions": [{
+ "objective": "id",
+ "missing": ["short phrase for each thing you're adding"],
+ "after": "the title of the existing lesson step the new steps should follow, or "" to add them at the end",
+ "steps": [{"title": "", "text": "", "terms": ["term id or name"], "figure": ""}],
+ "cards": [{"front": "", "back": ""}],
+ "terms": [{"term": "", "definition": "", "simple": "", "mnemonic": "", "example": ""}],
+ "tables": [{"title": "", "headers": [""], "rows": [[""]], "takeaway": ""}],
+ "questions": [{"type": "mc", "prompt": "", "choices": ["", "", "", ""], "answer": [0], "hint": "", "explain": "", "term": "", "level": 1}]
+}]}
+
+- Put each missing piece under the objective it fits best (the closest one if none fits exactly).
+- "steps" teach it in the set's style: 2–5 short, plain sentences each, talking straight to the student, key words in **bold**, warm with a little dojo flavor, exact science.
+- Give every missing fact at least one flashcard ("front" a short question, "back" a short answer) and at least one question.
+- "terms": only NEW key terms that aren't in the set, with the meaning used in this chapter, faithful to the book.
+- "tables": book tables in this section that aren't in the set's table titles, reproduced faithfully with a one-line "takeaway".
+- Questions: "mc" has 4 choices with exactly one right; "sata" has 5 choices with 2–4 right and the prompt ends with "Select all that apply."; "tf" has choices exactly ["True", "False"]. "answer" lists 0-based positions; wrong choices are believable mix-ups; "level" 1 recall, 2 understanding, 3 a short (clinical) scenario; "hint" nudges; "explain" says why, without naming choices by letter. "term" is an existing term id, the name of a NEW term you added, or "".
+- Accuracy first: everything comes from this section. Don't repeat what the set already teaches.
+- If nothing is missing, reply {"additions": []}.
+- Keep the JSON valid and escape quotes inside strings.
+""".trim()
+
     /** Deep check, step 2: an examiner checks every item against the book and fixes or removes what's wrong. */
     fun verify(): String = """
 You are a strict exam checker for ${Prefs.current.audience}. You get BOOK PASSAGES and study ITEMS (key terms, lesson steps, fact flashcards, figures and practice questions, one JSON object per line, each with an "id"). A student will trust these items completely and study nothing else, so every error costs them points.
@@ -175,7 +204,10 @@ Check EVERY item against the passages and standard textbook knowledge. Report on
 - off-topic trivia that doesn't help with an exam on these objectives (about a photo, a cartoon, a caption, a motivational picture);
 - a near-duplicate of another item of the same kind (drop the later one);
 - an item filed under the wrong objective (give the right "objective" id);
-- typos that change the meaning.
+- a select-all question where every choice is marked right, or an explanation that names choices by letter or position (choices get shuffled);
+- a number that isn't the book's number (use the book's);
+- typos or garbled words, including in lesson step titles.
+Some items carry "flags" from automatic checks (like a number that isn't in the book): look at those closely and fix them when they're real problems.
 
 Reply with ONE JSON object only, no markdown:
 {"problems": [{"id": "", "action": "fix", "why": "short reason", "objective": "", "fixed": {}}]}

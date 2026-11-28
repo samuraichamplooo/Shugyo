@@ -23,6 +23,7 @@ object Export {
             .put("deck", deck.toJson())
             .put("progress", progress)
             .put("sourceText", source)
+            .put("report", dev.shugyo.build.DeepCheck.loadReport(deck.id) ?: JSONObject())
         val dir = File(context.cacheDir, "exports").apply {
             mkdirs()
             listFiles()?.forEach { it.delete() }

@@ -1,5 +1,7 @@
 package dev.shugyo.ui
 
+import dev.shugyo.data.shuffledChoices
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -151,7 +153,7 @@ fun BattleScreen(deckId: String, objectiveId: String = "") {
                 val from = if (onlyMissed && missedPool.isNotEmpty()) missedPool else pool
                 BigButton(
                     "⚔️ Battle!", {
-                        val shuffled = from.shuffled()
+                        val shuffled = from.shuffled().map { it.shuffledChoices() }
                         questions = if (count == 0) shuffled else shuffled.take(count)
                         round++
                         started = true
@@ -482,7 +484,7 @@ private fun BattleResults(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (missed.isNotEmpty()) {
-                BigButton("⚔️ Rematch the ${missed.size} I missed", { onAgain(missed.shuffled()) }, Modifier.fillMaxWidth(), color = BattleColor, textColor = Ink)
+                BigButton("⚔️ Rematch the ${missed.size} I missed", { onAgain(missed.shuffled().map { it.shuffledChoices() }) }, Modifier.fillMaxWidth(), color = BattleColor, textColor = Ink)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 GhostButton("New battle", { onAgain(emptyList()) }, Modifier.weight(1f))

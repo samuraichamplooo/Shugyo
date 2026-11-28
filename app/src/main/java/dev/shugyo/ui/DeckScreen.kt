@@ -356,14 +356,17 @@ private fun DeepCheckCard(deck: dev.shugyo.data.Deck, busy: Boolean, onRun: () -
             color = if (info.pages > 0) Good else Gold, fontSize = 13.sp,
         )
         Spacer(Modifier.height(10.dp))
-        val thin = deck.objectives.size - complete
-        if (report != null && thin > 0) {
+        if (report != null) {
             BigButton(
-                if (busy) "Another set is being built…" else "Top up the $thin ⚠️ objective${if (thin == 1) "" else "s"}",
+                if (busy) "Another set is being built…" else "🔧 Finish & re-check",
                 onTopUp, Modifier.fillMaxWidth(), color = Gold, textColor = Ink, enabled = !busy,
             )
             Spacer(Modifier.height(4.dp))
-            Text("Only works on the ones still short, so it's quick.", color = Faint, fontSize = 12.sp)
+            Text(
+                "Reads the book again for anything still missing, tops up short objectives, removes repeats and " +
+                    "fact-checks everything again. Keeps your lessons and progress.",
+                color = Faint, fontSize = 12.sp,
+            )
             Spacer(Modifier.height(8.dp))
             GhostButton("Full deep check again", onRun, Modifier.fillMaxWidth(), enabled = !busy)
         } else {
