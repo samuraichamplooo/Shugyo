@@ -1,6 +1,7 @@
 """Partner animals. Each stage is its own design: baby (chibi), teen (taller, new gear), final (big, new colours).
 Everything is drawn in a 100x100 box standing on y=93."""
 import math, re
+from contextlib import contextmanager
 
 INK = '#2B2024'; WHITE = '#FFFFFF'; BLUSH = '#FF7FA0'; BAND = '#E63946'; BAND2 = '#C1121F'
 NAVY = '#24304F'; GOLD = '#F4C542'; GOLD2 = '#C9961A'
@@ -11,11 +12,24 @@ def num(v):
 
 def tidy(d): return re.sub(r'-?\d+\.\d+', lambda m: num(float(m.group())), d)
 
+# Moving parts, so the app can animate them. Each shape carries (code, pivot x, pivot y):
+#   E eye (blinks: squashes toward its centre line)   L/R left/right ear (twitches)
+#   T tail (sways)   U tail on the other side (sways the other way)   Q quick tail (wags)
+#   W/V left/right wing (flaps)   A aura (glows)   F flame or wisp (flickers)   S star (twinkles)
+#   C cloth or ribbon (flutters)   - still
 class Art:
-    def __init__(self): self.s = []
-    def f(self, d, c, a=1.0): self.s.append(('f', tidy(d), c, a, 0)); return self
-    def st(self, d, c, w, a=1.0): self.s.append(('s', tidy(d), c, a, w)); return self
-    def e(self, cx, cy, rx, ry, c, a=1.0): self.s.append(('e', (cx, cy, rx, ry), c, a, 0)); return self
+    def __init__(self): self.s = []; self.cur = ('-', 0, 0)
+    def _add(self, t): self.s.append(t + (self.cur,)); return self
+    def f(self, d, c, a=1.0): return self._add(('f', tidy(d), c, a, 0))
+    def st(self, d, c, w, a=1.0): return self._add(('s', tidy(d), c, a, w))
+    def e(self, cx, cy, rx, ry, c, a=1.0): return self._add(('e', (cx, cy, rx, ry), c, a, 0))
+    @contextmanager
+    def part(self, code, ax, ay, keep=False):
+        """Shapes drawn inside move as [code] around (ax, ay). keep: stay in an outer moving part (a flame on a tail)."""
+        old = self.cur
+        if not (keep and old[0] != '-'): self.cur = (code, ax, ay)
+        try: yield
+        finally: self.cur = old
     def rot(self, ang, px, py): self.s.append(('g', ang, px, py))
     def end(self): self.s.append(('/g',))
 
@@ -34,7 +48,8 @@ class Geo:
         s.chest = {1: (50, 76), 2: (50, 67), 3: (50, 59)}[stage]
 
 def shadow(A, w=22): A.e(50, 93, w, 3.6, '#000000', 0.22)
-def aura(A, c, cy=56, r=1.0): A.e(50, cy, 42 * r, 38 * r, c, 0.12); A.e(50, cy, 34 * r, 31 * r, c, 0.14)
+def aura(A, c, cy=56, r=1.0):
+    with A.part('A', 50, cy): A.e(50, cy, 42 * r, 38 * r, c, 0.12); A.e(50, cy, 34 * r, 31 * r, c, 0.14)
 
 def body(A, G, main, light, dark, legc=None, armc=None, belly=True, arms=True, legs=True, torso=None):
     legc = legc or main; armc = armc or main; torso = torso or main
@@ -70,7 +85,8 @@ def ears(A, G, main, inner, tip=None, height=1.0, spread=0.67, width=0.42, lean=
     k = G.k; base = G.hy - G.hry * 0.62; top = base - G.hry * 0.85 * height
     sp = G.hrx * spread; w = G.hrx * width
     for sx in (-1, 1):
-        bx = 50 + sx * sp
+      bx = 50 + sx * sp
+      with A.part('L' if sx < 0 else 'R', bx - sx * w * 0.6, base + 2 * k):
         T = (bx + sx * lean * k, top); P1 = (bx - sx * w * 0.2, base + 4 * k); P2 = (bx - sx * w, base)
         A.f(f"M{P1[0]},{P1[1]}L{T[0]},{T[1]}L{P2[0]},{P2[1]}Z", main)
         I1 = lerp(P1, T, 0.12); I2 = lerp(P2, T, 0.12); IT = lerp(T, ((P1[0] + P2[0]) / 2, (P1[1] + P2[1]) / 2), 0.25)
@@ -83,12 +99,15 @@ def ears(A, G, main, inner, tip=None, height=1.0, spread=0.67, width=0.42, lean=
 
 def round_ears(A, G, main, inner, r=4.5, dx=17, dy=-15):
     k = G.k
-    for sx in (-1, 1): A.e(50 + sx * dx * k, G.hy + dy * k, r * k, r * k, main); A.e(50 + sx * dx * k, G.hy + dy * k, r * 0.5 * k, r * 0.5 * k, inner)
+    for sx in (-1, 1):
+        with A.part('L' if sx < 0 else 'R', 50 + sx * (dx - r * 0.7) * k, G.hy + (dy + r * 0.7) * k):
+            A.e(50 + sx * dx * k, G.hy + dy * k, r * k, r * k, main); A.e(50 + sx * dx * k, G.hy + dy * k, r * 0.5 * k, r * 0.5 * k, inner)
 
 def eyes(A, G, style='round', iris='#FFD34D', lid=None, dx=None, y=None, size=1.0):
     k = G.k * size; dx = dx if dx is not None else G.edx; y = y if y is not None else G.ey
     for sx in (-1, 1):
-        x = 50 + sx * dx
+      x = 50 + sx * dx
+      with A.part('E', x, y):
         if style == 'round':
             A.e(x, y, 4 * k, 5 * k, INK); A.e(x + 1.3 * k, y - 1.7 * k, 1.5 * k, 1.5 * k, WHITE); A.e(x - 1.2 * k, y + 1.9 * k, 0.8 * k, 0.8 * k, WHITE)
         elif style == 'sharp':
@@ -136,8 +155,9 @@ def headband(A, G, c=BAND, c2=BAND2, tails=1.0):
     a, b = hx(y1), hx(y2)
     A.f(f"M{50-a},{y1}Q50,{y1-3.5*G.k} {50+a},{y1}L{50+b},{y2}Q50,{y2-3.5*G.k} {50-b},{y2}Z", c)
     kx, ky = 50 + b - 1, (y1 + y2) / 2; t = tails * G.k
-    A.f(f"M{kx},{ky-1}Q{kx+9*t},{ky-8*t} {kx+14*t},{ky-5*t}Q{kx+8*t},{ky} {kx+1},{ky+2}Z", c)
-    A.f(f"M{kx},{ky+1}Q{kx+8*t},{ky+3*t} {kx+11*t},{ky+10*t}Q{kx+5*t},{ky+7*t} {kx},{ky+3}Z", c2)
+    with A.part('C', kx, ky):
+        A.f(f"M{kx},{ky-1}Q{kx+9*t},{ky-8*t} {kx+14*t},{ky-5*t}Q{kx+8*t},{ky} {kx+1},{ky+2}Z", c)
+        A.f(f"M{kx},{ky+1}Q{kx+8*t},{ky+3*t} {kx+11*t},{ky+10*t}Q{kx+5*t},{ky+7*t} {kx},{ky+3}Z", c2)
     return y1, y2
 
 def hachigane(A, G, emblem=None, band=NAVY, plate=GOLD):
@@ -150,6 +170,7 @@ def hachigane(A, G, emblem=None, band=NAVY, plate=GOLD):
 def gem(A, x, y, s, c): A.f(f"M{x},{y-s}L{x+s*0.75},{y}L{x},{y+s}L{x-s*0.75},{y}Z", c); A.f(f"M{x},{y-s}L{x+s*0.75},{y}L{x},{y}Z", WHITE, 0.45)
 
 def wisp(A, x, y, s, c, inner=None):
+  with A.part('F', x, y + s, keep=True):
     A.f(f"M{x},{y-s*1.7}C{x+s*0.3},{y-s*0.9} {x+s},{y-s*0.5} {x+s},{y+s*0.2}C{x+s},{y+s*0.8} {x+s*0.5},{y+s} {x},{y+s}C{x-s*0.5},{y+s} {x-s},{y+s*0.8} {x-s},{y+s*0.2}C{x-s},{y-s*0.5} {x-s*0.3},{y-s*0.9} {x},{y-s*1.7}Z", c)
     A.e(x, y + s * 0.3, s * 0.5, s * 0.55, inner or WHITE, 0.85)
 
@@ -157,11 +178,13 @@ def bolt(A, x, y, s, c):
     A.f(f"M{x+s*0.2},{y-s}L{x-s*0.5},{y+s*0.1}L{x},{y+s*0.1}L{x-s*0.3},{y+s}L{x+s*0.55},{y-s*0.15}L{x+s*0.05},{y-s*0.15}Z", c)
 
 def star(A, x, y, s, c, a=1.0):
+  with A.part('S', x, y, keep=True):
     A.f(f"M{x},{y-s}Q{x+s*0.18},{y-s*0.18} {x+s},{y}Q{x+s*0.18},{y+s*0.18} {x},{y+s}Q{x-s*0.18},{y+s*0.18} {x-s},{y}Q{x-s*0.18},{y-s*0.18} {x},{y-s}Z", c, a)
 
 # ================================================================ FOX: kit → 3 tails → nine-tailed white kitsune
 
 def fox_tail(A, px, py, ang, L, c, tip, w=8, flame=None, outline=None):
+  with A.part('T', px, py):
     A.rot(ang, px, py)
     d = f"M{px-w*0.45},{py}C{px-w*1.3},{py-L*0.35} {px-w*1.1},{py-L*0.85} {px},{py-L}C{px+w*1.1},{py-L*0.85} {px+w*1.3},{py-L*0.35} {px+w*0.45},{py}Z"
     A.f(d, c)
@@ -212,7 +235,8 @@ def otter(stage):
     G = Geo(stage); A = Art()
     if stage == 1:
         main, dark, light, accent = '#8C6A52', '#5C4434', '#F3E3D1', '#7FD4FF'
-        shadow(A); A.f("M62,84C74,88 86,86 90,78C86,76 76,78 64,78Z", dark)
+        shadow(A)
+        with A.part('T', 63, 81): A.f("M62,84C74,88 86,86 90,78C86,76 76,78 64,78Z", dark)
         body(A, G, main, light, dark)
         round_ears(A, G, main, light)
         head(A, G, main, ry=0.95); muzzle(A, G, light, w=13, h=8.5)
@@ -221,11 +245,11 @@ def otter(stage):
     elif stage == 2:
         main, dark, light, accent = '#6E4E3A', '#3E2A1E', '#F6EBDD', '#2F80ED'
         shadow(A)
-        A.f("M58,84C72,90 88,88 94,76C88,74 74,78 60,78Z", dark)
+        with A.part('T', 59, 81): A.f("M58,84C72,90 88,88 94,76C88,74 74,78 60,78Z", dark)
         body(A, G, main, light, dark)
         # long blue scarf
         A.f("M34,53C42,58 58,58 66,53L67,58C58,63 42,63 33,58Z", accent)
-        A.f("M62,57C70,58 80,54 88,48L90,52C82,60 72,64 62,62Z", accent); A.f("M80,51L90,48L88,54Z", '#1B5FC1')
+        with A.part('C', 63, 59): A.f("M62,57C70,58 80,54 88,48L90,52C82,60 72,64 62,62Z", accent); A.f("M80,51L90,48L88,54Z", '#1B5FC1')
         # a scallop shell held to the chest
         A.f("M42,70C42,63 58,63 58,70L55.5,74L44.5,74Z", '#FFE3EE')
         for x in (45.5, 50, 54.5): A.st(f"M50,74L{x},65.5", '#E9A6C0', 0.8)
@@ -242,7 +266,7 @@ def otter(stage):
         A.st("M16,90C8,58 22,22 54,14C78,8 94,24 90,40C87,50 76,50 74,42C72,36 78,32 82,36", '#2F80ED', 10)
         A.st("M10,80C4,48 24,10 56,6C82,4 98,24 95,40", WHITE, 2.2, 0.85)
         for (x, y, r) in [(8, 62, 2.4), (14, 36, 2.2), (30, 14, 2.2), (72, 4, 2), (97, 32, 2)]: A.e(x, y, r, r, WHITE, 0.9)
-        A.f("M60,80C76,88 92,86 96,74C90,72 74,76 62,74Z", dark)
+        with A.part('T', 61, 77): A.f("M60,80C76,88 92,86 96,74C90,72 74,76 62,74Z", dark)
         body(A, G, main, light, dark)
         for sx in (-1, 1): A.f(f"M{50+sx*25},56L{50+sx*33},60L{50+sx*27},63Z", accent)
         # coral trident
@@ -267,6 +291,7 @@ def tanuki_mask(A, G, c):
         A.f(f"M{x0},{y}C{x0},{y-6*k} {50+sx*14*k},{y-8*k} {50+sx*8*k},{y-4*k}C{50+sx*4*k},{y-1*k} {50+sx*4*k},{y+4*k} {50+sx*8*k},{y+6*k}C{50+sx*14*k},{y+8*k} {x0},{y+6*k} {x0},{y}Z", c)
 
 def striped_tail(A, px, py, c, stripe, s=1.0, flip=1):
+  with A.part('T', px, py - 3 * s):
     A.f(f"M{px},{py}C{px+16*s*flip},{py+8*s} {px+30*s*flip},{py-2*s} {px+26*s*flip},{py-16*s}C{px+24*s*flip},{py-22*s} {px+18*s*flip},{py-22*s} {px+16*s*flip},{py-18*s}C{px+18*s*flip},{py-10*s} {px+12*s*flip},{py-4*s} {px},{py-6*s}Z", c)
     for t in (0.35, 0.6, 0.85):
         cx = px + (8 + 18 * t) * s * flip; cy = py - (2 + 14 * t) * s
@@ -287,7 +312,8 @@ def tanuki(stage):
         round_ears(A, G, dark, main, r=6, dx=15, dy=-17)
         head(A, G, main); tanuki_mask(A, G, dark); muzzle(A, G, light, w=9, h=6.5, dy=10)
         headband(A, G)
-        for sx in (-1, 1): A.e(50 + sx * 9, 50, 3.8, 4.6, WHITE); A.e(50 + sx * 9, 50.3, 2.9, 3.7, INK); A.e(50 + sx * 9 + 1, 49, 1.1, 1.1, WHITE)
+        for sx in (-1, 1):
+            with A.part('E', 50 + sx * 9, 50): A.e(50 + sx * 9, 50, 3.8, 4.6, WHITE); A.e(50 + sx * 9, 50.3, 2.9, 3.7, INK); A.e(50 + sx * 9 + 1, 49, 1.1, 1.1, WHITE)
         nose(A, G, w=2.8); smile(A, G, 2.8); cheeks(A, G)
         leaf(A, 50, 26, 9, accent)
     elif stage == 2:
@@ -308,7 +334,9 @@ def tanuki(stage):
         head(A, G, main); tanuki_mask(A, G, dark); muzzle(A, G, light, w=9, h=6.5, dy=10)
         headband(A, G, tails=1.3)
         k = G.k
-        for sx in (-1, 1): x = 50 + sx * G.edx; A.e(x, G.ey, 3.8 * k, 4.6 * k, WHITE); A.e(x, G.ey + 0.3, 2.9 * k, 3.7 * k, INK); A.e(x + 1, G.ey - 1, 1.1, 1.1, WHITE)
+        for sx in (-1, 1):
+            x = 50 + sx * G.edx
+            with A.part('E', x, G.ey): A.e(x, G.ey, 3.8 * k, 4.6 * k, WHITE); A.e(x, G.ey + 0.3, 2.9 * k, 3.7 * k, INK); A.e(x + 1, G.ey - 1, 1.1, 1.1, WHITE)
         nose(A, G, w=2.8); grin(A, G, 3.6, 0.5, fangs=False); cheeks(A, G, 0.5)
         leaf(A, 50, G.hy - 15, 8, accent, ang=-20); leaf(A, 22, 50, 5, accent, ang=-60)
     else:
@@ -338,7 +366,8 @@ def tanuki(stage):
 
 def dragon_wings(A, s, mem, rib, by=64, spread=12):
     for sx in (-1, 1):
-        bx = 50 + sx * spread
+      bx = 50 + sx * spread
+      with A.part('W' if sx < 0 else 'V', bx, by):
         pts = [(bx, by), (bx + sx * 14 * s, by - 26 * s), (bx + sx * 30 * s, by - 30 * s), (bx + sx * 38 * s, by - 18 * s)]
         A.f(f"M{bx},{by}C{bx + sx*14*s},{by - 24*s} {bx + sx*30*s},{by - 30*s} {bx + sx*38*s},{by - 18*s}"
             f"C{bx + sx*32*s},{by - 14*s} {bx + sx*32*s},{by - 6*s} {bx + sx*28*s},{by - 2*s}"
@@ -348,6 +377,7 @@ def dragon_wings(A, s, mem, rib, by=64, spread=12):
         for (tx, ty) in [(28, -2), (18, 4)]: A.st(f"M{bx + sx*24*s},{by - 26*s}L{bx + sx*tx*s},{by + ty*s}", rib, 1.4 * s)
 
 def spade_tail(A, px, py, c, tip, s=1.0):
+  with A.part('T', px, py + 3 * s):
     A.f(f"M{px},{py}C{px+14*s},{py+6*s} {px+26*s},{py} {px+30*s},{py-12*s}L{px+33*s},{py-10*s}C{px+30*s},{py+4*s} {px+16*s},{py+10*s} {px},{py+6*s}Z", c)
     A.f(f"M{px+30*s},{py-12*s}L{px+28*s},{py-21*s}L{px+38*s},{py-15*s}L{px+34*s},{py-8*s}Z", tip)
 
@@ -411,7 +441,8 @@ def cat(stage):
     G = Geo(stage); A = Art()
     if stage == 1:
         main, dark, light, accent = '#3B3552', '#231F33', '#6E6690', '#B79CFF'
-        shadow(A); A.st("M62,82C80,84 82,66 74,60C70,57 66,60 69,63", main, 5.5)
+        shadow(A)
+        with A.part('T', 62, 82): A.st("M62,82C80,84 82,66 74,60C70,57 66,60 69,63", main, 5.5)
         body(A, G, main, light, dark)
         ears(A, G, main, '#FF9EC7', None, height=1.0)
         head(A, G, main); headband(A, G)
@@ -419,11 +450,13 @@ def cat(stage):
     elif stage == 2:
         main, dark, light, accent = '#2A2638', '#17141F', '#4A4466', '#7A5CFF'
         shadow(A, 24)
-        A.st("M60,80C84,86 92,62 82,50C78,46 72,48 74,54", main, 5)
-        A.e(74.5, 53.5, 3, 3, accent)
+        with A.part('T', 60, 80):
+            A.st("M60,80C84,86 92,62 82,50C78,46 72,48 74,54", main, 5)
+            A.e(74.5, 53.5, 3, 3, accent)
         # a long scarf flying out behind
-        A.f("M60,52C72,50 84,42 96,34L97,40C86,48 74,56 62,58Z", accent)
-        A.f("M62,56C74,58 86,58 96,54L95,60C84,62 72,62 62,60Z", '#5B3FE0')
+        with A.part('C', 61, 56):
+            A.f("M60,52C72,50 84,42 96,34L97,40C86,48 74,56 62,58Z", accent)
+            A.f("M62,56C74,58 86,58 96,54L95,60C84,62 72,62 62,60Z", '#5B3FE0')
         body(A, G, main, light, dark, belly=False)
         A.f("M38,62L62,62L60,66L40,66Z", accent)  # sash
         # a shuriken
@@ -443,9 +476,10 @@ def cat(stage):
         main, dark, light, accent = '#3E3266', '#221A3D', '#5C4A8C', '#D2BFFF'
         shadow(A, 28); aura(A, '#9B6BFF', 50)
         # two great tails, each with a spirit flame
-        A.st("M58,80C84,84 96,60 90,40C86,28 76,26 78,18", main, 7.5)
-        A.st("M42,80C16,84 4,60 10,40C14,28 24,26 22,18", main, 7.5)
-        wisp(A, 78, 13, 5, '#B79CFF', '#F0E6FF'); wisp(A, 22, 13, 5, '#B79CFF', '#F0E6FF')
+        with A.part('T', 58, 80):
+            A.st("M58,80C84,84 96,60 90,40C86,28 76,26 78,18", main, 7.5); wisp(A, 78, 13, 5, '#B79CFF', '#F0E6FF')
+        with A.part('U', 42, 80):
+            A.st("M42,80C16,84 4,60 10,40C14,28 24,26 22,18", main, 7.5); wisp(A, 22, 13, 5, '#B79CFF', '#F0E6FF')
         body(A, G, main, light, dark, belly=False)
         A.f("M36,46C42,54 58,54 64,46L60,56C54,60 46,60 40,56Z", '#7A66C2')  # fur ruff
         for sx in (-1, 1):
@@ -467,7 +501,8 @@ def dog(stage):
     G = Geo(stage); A = Art()
     if stage == 1:
         main, dark, light = '#E39B5A', '#9C5A2B', '#FFF4E4'
-        shadow(A); A.st("M63,74C78,74 80,58 70,58C64,58 64,66 70,66", main, 6); A.e(70.5, 62.5, 2.4, 2.4, light)
+        shadow(A)
+        with A.part('Q', 63, 74): A.st("M63,74C78,74 80,58 70,58C64,58 64,66 70,66", main, 6); A.e(70.5, 62.5, 2.4, 2.4, light)
         body(A, G, main, light, dark)
         ears(A, G, main, '#FFD9B8', None, height=0.85, width=0.38)
         head(A, G, main)
@@ -479,7 +514,7 @@ def dog(stage):
         main, dark, light = '#D9853F', '#7A4420', '#FFF4E4'
         shadow(A, 25)
         for (y, x0, x1) in [(48, 6, 26), (60, 2, 24), (72, 8, 28)]: A.st(f"M{x0},{y}L{x1},{y}", WHITE, 2.2, 0.55)
-        A.st("M62,72C82,72 86,50 74,48C66,46 64,58 72,58", main, 7); A.e(73, 53, 3, 3, light)
+        with A.part('Q', 62, 72): A.st("M62,72C82,72 86,50 74,48C66,46 64,58 72,58", main, 7); A.e(73, 53, 3, 3, light)
         body(A, G, main, light, dark)
         A.f("M36,52C42,58 58,58 64,52L66,57C58,64 42,64 34,57Z", BAND)
         A.f("M47,59L53,59L50,66Z", BAND2)
@@ -495,7 +530,8 @@ def dog(stage):
         mane, mane2 = '#2FA58F', '#1D7566'
         shadow(A, 30); aura(A, '#FFC145', 52)
         # curly flame-like tail of stone curls
-        for (x, y, r) in [(76, 70, 7), (82, 60, 6.5), (84, 49, 6), (80, 40, 5.5), (72, 36, 4.5)]: A.e(x, y, r, r, mane); A.e(x - r * 0.25, y + r * 0.2, r * 0.45, r * 0.45, mane2)
+        with A.part('T', 70, 76):
+            for (x, y, r) in [(76, 70, 7), (82, 60, 6.5), (84, 49, 6), (80, 40, 5.5), (72, 36, 4.5)]: A.e(x, y, r, r, mane); A.e(x - r * 0.25, y + r * 0.2, r * 0.45, r * 0.45, mane2)
         body(A, G, main, light, dark, legc=main, arms=False)
         A.st("M36,47C29,52 26.5,59 26.5,66", main, 8.5); A.e(26.5, 68, 5.2, 5.2, main)
         for sx in (-1, 1):
@@ -523,7 +559,8 @@ def dog(stage):
 def rabbit_ears(A, G, main, inner, length=1.0, droop=None, tip=None):
     k = G.k
     for sx in (-1, 1):
-        bx = 50 + sx * 8 * k; y = G.hy - G.hry * 0.62; L = 26 * length * k
+      bx = 50 + sx * 8 * k; y = G.hy - G.hry * 0.62; L = 26 * length * k
+      with A.part('L' if sx < 0 else 'R', bx, y + 2 * k):
         if droop == sx:
             A.f(f"M{bx-5*k},{y}C{bx-6*k},{y-L*0.6} {bx+sx*2*k},{y-L*0.8} {bx+sx*10*k},{y-L*0.7}C{bx+sx*14*k},{y-L*0.55} {bx+sx*8*k},{y-L*0.45} {bx+5*k},{y}Z", main)
             A.f(f"M{bx-2.4*k},{y-1}C{bx-3*k},{y-L*0.5} {bx+sx*2*k},{y-L*0.66} {bx+sx*8*k},{y-L*0.62}C{bx+sx*9*k},{y-L*0.52} {bx+sx*5*k},{y-L*0.45} {bx+2.4*k},{y-1}Z", inner)
@@ -536,14 +573,16 @@ def rabbit(stage):
     G = Geo(stage); A = Art()
     if stage == 1:
         main, dark, light = '#F5F7FF', '#B9C2D9', '#FFFFFF'
-        shadow(A); A.e(66, 84, 6, 6, light)
+        shadow(A)
+        with A.part('Q', 60, 87): A.e(66, 84, 6, 6, light)
         body(A, G, main, light, dark)
         rabbit_ears(A, G, main, '#FFC6DA', 1.0)
         head(A, G, main); headband(A, G)
         eyes(A, G); tri_nose(A, G, '#FF8FB8'); cat_mouth(A, G, -1.3); cheeks(A, G)
     elif stage == 2:
         main, dark, light, vest = '#F5F7FF', '#9AA6C4', '#FFFFFF', '#3D4F9F'
-        shadow(A, 24); A.e(64, 82, 6, 6, light)
+        shadow(A, 24)
+        with A.part('Q', 58, 85): A.e(64, 82, 6, 6, light)
         body(A, G, main, light, dark, belly=False, torso=vest)
         A.f("M44,53L50,64L56,53L56,82L44,82Z", main, 1)
         A.st("M44,53L50,64L56,53", WHITE, 1.4)
@@ -566,7 +605,7 @@ def rabbit(stage):
         A.st("M34,88C40,86 44,90 50,88C56,90 60,86 66,88", '#8F9BD6', 1.2)
         body(A, G, main, light, dark, legs=False)
         # celestial ribbon
-        A.st("M18,70C24,52 40,62 50,56C60,50 74,60 84,44C88,38 92,40 94,44", '#D6B3FF', 3)
+        with A.part('C', 50, 56): A.st("M18,70C24,52 40,62 50,56C60,50 74,60 84,44C88,38 92,40 94,44", '#D6B3FF', 3)
         rabbit_ears(A, G, main, '#D9C9FF', 1.55, tip=accent)
         head(A, G, main)
         A.f(f"M48,{G.hy-12}C44,{G.hy-10} 44,{G.hy-4} 48,{G.hy-2}C46,{G.hy-5} 46,{G.hy-9} 50,{G.hy-11}C49.4,{G.hy-11.6} 48.8,{G.hy-12} 48,{G.hy-12}Z", '#7A6BFF')
@@ -581,13 +620,16 @@ def eagle(stage):
     if stage == 1:
         main, dark, light = '#E8D3A9', '#B8995F', '#FFF6E0'
         shadow(A)
-        for sx in (-1, 1): A.f(f"M{50+sx*17},68C{50+sx*29},68 {50+sx*29},80 {50+sx*19},86Z", dark)
+        for sx in (-1, 1):
+            with A.part('W' if sx < 0 else 'V', 50 + sx * 17, 70): A.f(f"M{50+sx*17},68C{50+sx*29},68 {50+sx*29},80 {50+sx*19},86Z", dark)
         A.f("M45,49C44,41 49,40 50,47C50,40 56,40 55,49Z", dark)
         A.e(50, 69, 24, 23, main); A.e(50, 76, 14, 12, light)
         A.e(42, 91.5, 4.5, 2.4, '#FFC23D'); A.e(58, 91.5, 4.5, 2.4, '#FFC23D')
         G = Geo(1); G.hy, G.hrx, G.hry = 69, 24, 23
         headband(A, G)
-        for sx in (-1, 1): x = 50 + sx * 9; A.e(x, 66, 4, 5, INK); A.e(x + 1.3, 64.3, 1.5, 1.5, WHITE)
+        for sx in (-1, 1):
+            x = 50 + sx * 9
+            with A.part('E', x, 66): A.e(x, 66, 4, 5, INK); A.e(x + 1.3, 64.3, 1.5, 1.5, WHITE)
         A.f("M45.5,70.5L54.5,70.5L50,76.5Z", '#FFC23D'); A.e(35, 73, 3.8, 2.4, BLUSH, 0.55); A.e(65, 73, 3.8, 2.4, BLUSH, 0.55)
         return A
     G = Geo(stage)
@@ -596,7 +638,8 @@ def eagle(stage):
         shadow(A, 22)
         A.f("M44,84L50,94L56,84Z", slate2)
         # folded pointed wings
-        for sx in (-1, 1): A.f(f"M{50+sx*11},56C{50+sx*24},58 {50+sx*24},76 {50+sx*14},90C{50+sx*12},80 {50+sx*10},70 {50+sx*8},64Z", slate2)
+        for sx in (-1, 1):
+            with A.part('W' if sx < 0 else 'V', 50 + sx * 11, 57): A.f(f"M{50+sx*11},56C{50+sx*24},58 {50+sx*24},76 {50+sx*14},90C{50+sx*12},80 {50+sx*10},70 {50+sx*8},64Z", slate2)
         A.e(50, 69, 13.5, 16, slate)
         A.e(50, 71, 9, 12.5, cream)
         for y in (64, 69, 74, 79):
@@ -606,7 +649,8 @@ def eagle(stage):
         A.f(f"M{50-17},{G.hy+3}C{50-16},{G.hy+16} {50+16},{G.hy+16} {50+17},{G.hy+3}C{50+12},{G.hy+6} {50+11},{G.hy+12} 50,{G.hy+12}C{50-11},{G.hy+12} {50-12},{G.hy+6} {50-17},{G.hy+3}Z", cream)
         for sx in (-1, 1): A.f(f"M{50+sx*7},{G.ey+3}C{50+sx*6},{G.ey+8} {50+sx*8},{G.ey+12} {50+sx*10},{G.ey+12}C{50+sx*11},{G.ey+9} {50+sx*10},{G.ey+5} {50+sx*9.5},{G.ey+3}Z", slate2)
         headband(A, G, tails=1.4)
-        for sx in (-1, 1): A.e(50 + sx * G.edx, G.ey, 4.4, 4.8, '#FFC23D')
+        for sx in (-1, 1):
+            with A.part('E', 50 + sx * G.edx, G.ey): A.e(50 + sx * G.edx, G.ey, 4.4, 4.8, '#FFC23D')
         eyes(A, G, 'sharp')
         A.f(f"M45.5,{G.ny-1.5}C45.5,{G.ny-4} 54.5,{G.ny-4} 54.5,{G.ny-1.5}C54.5,{G.ny+2} 52,{G.ny+4.5} 50,{G.ny+6}C49,{G.ny+3} 45.5,{G.ny+1} 45.5,{G.ny-1.5}Z", '#FFC23D')
         A.f(f"M50,{G.ny+6}C51,{G.ny+4} 52.5,{G.ny+2.5} 53.5,{G.ny+1}C53,{G.ny+3.5} 52,{G.ny+5} 50,{G.ny+6}Z", INK)
@@ -614,6 +658,7 @@ def eagle(stage):
     main, dark, gold = '#6B3F1F', '#3D220F', '#F4C542'
     shadow(A, 30); aura(A, gold, 50)
     for sx in (-1, 1):
+      with A.part('W' if sx < 0 else 'V', 50 + sx * 12, 56):
         A.f(f"M{50+sx*12},52C{50+sx*28},34 {50+sx*44},30 {50+sx*48},34C{50+sx*46},40 {50+sx*48},44 {50+sx*44},48"
             f"C{50+sx*46},52 {50+sx*44},56 {50+sx*40},58C{50+sx*42},62 {50+sx*38},66 {50+sx*34},66"
             f"C{50+sx*34},70 {50+sx*28},72 {50+sx*24},70C{50+sx*20},70 {50+sx*16},68 {50+sx*12},64Z", dark)
@@ -647,23 +692,42 @@ NAMES = {'Hinoko': ['Hinoko', 'Kagaribi', 'Homura'], 'Shizuku': ['Shizuku', 'Ses
          'Mochi': ['Mochi', 'Tsukimi', 'Gekkō'], 'Hina': ['Hina', 'Hayabusa', 'Ōwashi']}
 SCALE = {1: 0.82, 2: 0.93, 3: 1.0}
 
-def to_svg_group(A, stage):
+def pose_transform(part, pose):
+    """The same transforms the app applies (PartnerArt.kt), for previews. pose: blink 0..1, ear, tail, wing (degrees), flick."""
+    code, ax, ay = part
+    if not pose or code == '-': return ''
+    if code == 'E': return f'translate(0 {ay}) scale(1 {1 - 0.9 * pose.get("blink", 0)}) translate(0 {-ay})'
+    ang = {'L': -pose.get('ear', 0), 'R': pose.get('ear', 0), 'T': pose.get('tail', 0), 'U': -pose.get('tail', 0),
+           'Q': pose.get('tail', 0) * 1.6, 'W': pose.get('wing', 0), 'V': -pose.get('wing', 0), 'C': pose.get('tail', 0) * 0.6}.get(code)
+    if ang is not None: return f'rotate({ang} {ax} {ay})'
+    if code in 'AFS':
+        k = 1 + pose.get('flick', 0)
+        return f'translate({ax} {ay}) scale({k}) translate({-ax} {-ay})'
+    return ''
+
+def to_svg_group(A, stage, pose=None):
     out = []
+    rot = None
     for sh in A.s:
-        if sh[0] == 'g': out.append(f'<g transform="rotate({sh[1]} {sh[2]} {sh[3]})">')
-        elif sh[0] == '/g': out.append('</g>')
-        elif sh[0] == 'e': cx, cy, rx, ry = sh[1]; out.append(f'<ellipse cx="{cx}" cy="{cy}" rx="{rx}" ry="{ry}" fill="{sh[2]}" fill-opacity="{sh[3]}"/>')
-        elif sh[0] == 'f': out.append(f'<path d="{sh[1]}" fill="{sh[2]}" fill-opacity="{sh[3]}"/>')
-        elif sh[4] > 0: out.append(f'<path d="{sh[1]}" fill="none" stroke="{sh[2]}" stroke-opacity="{sh[3]}" stroke-width="{sh[4]}" stroke-linecap="round" stroke-linejoin="round"/>')
+        if sh[0] == 'g': rot = sh; continue
+        if sh[0] == '/g': rot = None; continue
+        if sh[0] == 'e': cx, cy, rx, ry = sh[1]; el = f'<ellipse cx="{cx}" cy="{cy}" rx="{rx}" ry="{ry}" fill="{sh[2]}" fill-opacity="{sh[3]}"/>'
+        elif sh[0] == 'f': el = f'<path d="{sh[1]}" fill="{sh[2]}" fill-opacity="{sh[3]}"/>'
+        elif sh[4] > 0: el = f'<path d="{sh[1]}" fill="none" stroke="{sh[2]}" stroke-opacity="{sh[3]}" stroke-width="{sh[4]}" stroke-linecap="round" stroke-linejoin="round"/>'
+        else: continue
+        if rot: el = f'<g transform="rotate({rot[1]} {rot[2]} {rot[3]})">{el}</g>'
+        t = pose_transform(sh[5], pose)
+        if t: el = f'<g transform="{t}">{el}</g>'
+        out.append(el)
     s = SCALE[stage]
     return f'<g transform="translate(50,93) scale({s}) translate(-50,-93)">{"".join(out)}</g>'
 
-def sheet(path, bg='#181614', cell=150, only=None):
+def sheet(path, bg='#181614', cell=150, only=None, pose=None):
     rows = [a for a in ANIMALS if not only or a[0] in only]
     parts = []
     for r, (n, fn) in enumerate(rows):
         for st in (1, 2, 3):
-            g = to_svg_group(fn(st), st)
+            g = to_svg_group(fn(st), st, pose)
             x = (st - 1) * cell; y = r * cell
             parts.append(f'<g transform="translate({x},{y}) scale({cell/100})"><rect width="100" height="100" fill="{bg}" stroke="#333" stroke-width="0.3"/>{g}<text x="50" y="99" font-size="5.5" fill="#bbb" text-anchor="middle" font-family="sans-serif">{NAMES[n][st-1]}</text></g>')
     W = cell * 3; H = cell * len(rows)

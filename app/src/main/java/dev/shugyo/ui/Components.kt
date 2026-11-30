@@ -3,6 +3,11 @@ package dev.shugyo.ui
 import android.graphics.Bitmap
 import android.util.LruCache
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -74,21 +79,27 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** A screen with a back arrow, a title, optional actions, and its content below. */
+/**
+ * A screen with a back arrow, a title, optional actions, and its content below. The app's backdrop shows
+ * through; a line in the mode's colours runs under the title. [buddy] puts your partner in the corner,
+ * reacting to your answers.
+ */
 @Composable
 fun Screen(
     title: String,
     onBack: (() -> Unit)? = { Nav.back() },
     subtitle: String = "",
     actions: @Composable RowScope.() -> Unit = {},
+    buddy: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(
+    val mood = LocalMood.current
+    Box(
         Modifier
             .fillMaxSize()
-            .background(Ink)
             .statusBarsPadding(),
     ) {
+    Column(Modifier.fillMaxSize()) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -112,8 +123,21 @@ fun Screen(
                 }
             }
             actions()
+            if (buddy) PartnerBuddy(44.dp, Modifier.padding(start = 2.dp))
         }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(2.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(mood.main.copy(alpha = 0.85f), mood.second.copy(alpha = 0.45f), Color.Transparent),
+                    ),
+                ),
+        )
         Column(Modifier.weight(1f).fillMaxWidth(), content = content)
+    }
+    if (buddy) BuddyBubble(Modifier.align(Alignment.TopEnd).padding(top = 56.dp, end = 14.dp))
     }
 }
 
@@ -124,15 +148,26 @@ fun InkCard(
     border: Color = Hairline,
     onClick: (() -> Unit)? = null,
     padding: PaddingValues = PaddingValues(16.dp),
+    tint: Color? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(18.dp)
+    val src = remember { MutableInteractionSource() }
+    // A card with a coloured border gets a wash of that colour from its top corner.
+    val wash = tint ?: if (border != Hairline && border.alpha >= 0.2f) border.copy(alpha = 1f) else null
+    val base = color.copy(alpha = color.alpha * 0.92f)
     Column(
         modifier
+            .then(if (onClick != null) Modifier.pressBounce(src, 0.025f) else Modifier)
             .clip(shape)
-            .background(color)
+            .background(Brush.verticalGradient(listOf(lerp(base, Color.White.copy(alpha = base.alpha), 0.04f), base)))
+            .then(
+                if (wash != null) {
+                    Modifier.background(Brush.linearGradient(listOf(wash.copy(alpha = 0.16f), Color.Transparent), Offset.Zero, Offset(700f, 520f)))
+                } else Modifier,
+            )
             .border(1.dp, border, shape)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(interactionSource = src, indication = LocalIndication.current, onClick = onClick) else Modifier)
             .padding(padding),
         content = content,
     )
@@ -152,6 +187,7 @@ fun Pill(text: String, color: Color, modifier: Modifier = Modifier, filled: Bool
 
 @Composable
 fun Bar(fraction: Float, color: Color, modifier: Modifier = Modifier, height: Dp = 8.dp, track: Color = CardHigh) {
+    val f by androidx.compose.animation.core.animateFloatAsState(fraction.coerceIn(0f, 1f), androidx.compose.animation.core.tween(700), label = "bar")
     Box(
         modifier
             .fillMaxWidth()
@@ -161,10 +197,10 @@ fun Bar(fraction: Float, color: Color, modifier: Modifier = Modifier, height: Dp
     ) {
         Box(
             Modifier
-                .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                .fillMaxWidth(f)
                 .height(height)
                 .clip(RoundedCornerShape(50))
-                .background(color),
+                .background(Brush.horizontalGradient(listOf(lerp(color, Ink, 0.25f), color, lerp(color, Color.White, 0.25f)))),
         )
     }
 }
@@ -178,6 +214,7 @@ fun Ring(
     stroke: Dp = 6.dp,
     content: @Composable BoxScope.() -> Unit = {},
 ) {
+    val f by androidx.compose.animation.core.animateFloatAsState(fraction.coerceIn(0f, 1f), androidx.compose.animation.core.tween(900), label = "ring")
     Box(Modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val w = stroke.toPx()
@@ -185,7 +222,7 @@ fun Ring(
             val arcSize = Size(this.size.width - w, this.size.height - w)
             drawArc(CardHigh, -90f, 360f, false, Offset(inset, inset), arcSize, style = Stroke(w))
             drawArc(
-                color, -90f, 360f * fraction.coerceIn(0f, 1f), false, Offset(inset, inset), arcSize,
+                color, -90f, 360f * f, false, Offset(inset, inset), arcSize,
                 style = Stroke(w, cap = StrokeCap.Round),
             )
         }
@@ -202,11 +239,17 @@ fun BigButton(
     textColor: Color = Paper,
     enabled: Boolean = true,
 ) {
+    val src = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(16.dp)
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(52.dp),
-        shape = RoundedCornerShape(16.dp),
+        modifier = modifier
+            .pressBounce(src)
+            .height(52.dp)
+            .then(if (enabled) Modifier.shadow(8.dp, shape, ambientColor = color, spotColor = color) else Modifier),
+        shape = shape,
+        interactionSource = src,
         colors = ButtonDefaults.buttonColors(
             containerColor = color, contentColor = textColor,
             disabledContainerColor = CardHigh, disabledContentColor = Faint,
@@ -218,10 +261,12 @@ fun BigButton(
 
 @Composable
 fun GhostButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, color: Color = Paper, enabled: Boolean = true) {
+    val src = remember { MutableInteractionSource() }
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(48.dp),
+        modifier = modifier.pressBounce(src).height(48.dp),
+        interactionSource = src,
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, Line),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = color, disabledContentColor = Faint),

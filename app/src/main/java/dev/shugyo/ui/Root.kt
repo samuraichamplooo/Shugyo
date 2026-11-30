@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -141,11 +142,21 @@ fun Root(activity: Activity) {
     val crashFile = remember { java.io.File(activity.filesDir, dev.shugyo.App.CRASH_FILE) }
     var crash by remember { mutableStateOf(if (crashFile.exists()) crashFile.readText() else null) }
 
+    val settings by dev.shugyo.data.Prefs.settings.collectAsState()
+    LaunchedEffect(settings.calm) { dev.shugyo.game.Motion.lively = !settings.calm }
+    val view = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(view) {
+        Fx.view = view
+        onDispose { if (Fx.view === view) Fx.view = null }
+    }
+    LaunchedEffect(Nav.current) { Fx.resetCombo() }
+
     Box(
         Modifier
             .fillMaxSize()
             .background(Ink),
     ) {
+        Backdrop(Nav.current)
         AnimatedContent(
             targetState = Nav.current,
             transitionSpec = {
@@ -154,6 +165,7 @@ fun Root(activity: Activity) {
             },
             label = "screens",
         ) { route ->
+            androidx.compose.runtime.CompositionLocalProvider(LocalMood provides moodFor(route)) {
             when (route) {
                 Route.Home -> HomeScreen(loaded)
                 Route.Browser -> BrowserScreen(browser)
@@ -175,7 +187,9 @@ fun Root(activity: Activity) {
                 is Route.Trial -> TrialScreen(route.deckId, route.section)
                 Route.Partner -> Screen("Your partner") { StarterPicker(Modifier.weight(1f)) { Nav.back() } }
             }
+            }
         }
+        FxLayer()
     }
 
     crash?.let { text ->

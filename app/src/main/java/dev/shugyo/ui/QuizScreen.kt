@@ -146,7 +146,7 @@ fun QuizScreen(deckId: String, objectiveId: String, missedOnly: Boolean) {
     LaunchedEffect(index) { listState.scrollToItem(0) }
     val right = results.values.count { it }
 
-    Screen("Question ${index + 1} of ${questions.size}", subtitle = "$right right · +$xp XP") {
+    Screen("Question ${index + 1} of ${questions.size}", subtitle = "$right right · +$xp XP", buddy = true) {
         Bar((index + 1f) / questions.size, QuizColor, height = 4.dp, modifier = Modifier.padding(horizontal = 16.dp))
         LazyColumn(
             Modifier.weight(1f),

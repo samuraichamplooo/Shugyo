@@ -65,7 +65,7 @@ fun LearnScreen(deckId: String) {
         }
     }
 
-    Screen("Dojo Journey", subtitle = deck.title) {
+    Screen("Dojo Journey", subtitle = deck.title, buddy = true) {
         LazyColumn(
             Modifier.weight(1f),
             contentPadding = PaddingValues(16.dp),
@@ -102,7 +102,9 @@ fun LearnScreen(deckId: String) {
                     item(key = "h:$section") { SectionGate(deck, section, idxs, p) }
                 }
                 items(idxs, key = { deck.objectives[it].id }) { i ->
-                    DojoRow(deck, i, first = i == idxs.first(), next = next, done = deck.objectives[i].id in p.learned)
+                    Box(Modifier.enter(idxs.indexOf(i))) {
+                        DojoRow(deck, i, first = i == idxs.first(), next = next, done = deck.objectives[i].id in p.learned)
+                    }
                 }
                 if (section.isNotEmpty()) {
                     item(key = "t:$section") { TrialGate(deck, section, idxs.size) }
@@ -276,7 +278,7 @@ fun LessonScreen(deckId: String, index: Int) {
         }
     }
 
-    Screen("Objective ${index + 1} of ${deck.objectives.size}", subtitle = deck.title) {
+    Screen("Objective ${index + 1} of ${deck.objectives.size}", subtitle = deck.title, buddy = true) {
         Bar((index + 1f) / deck.objectives.size, LearnColor, height = 4.dp, modifier = Modifier.padding(horizontal = 16.dp))
         LazyColumn(
             Modifier.weight(1f),

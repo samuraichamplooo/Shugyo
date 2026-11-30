@@ -85,6 +85,9 @@ object Srs {
 
 /** XP, trainer level and the daily streak, shared by every study set. */
 object Stats {
+    /** Each XP award as it happens, so the screen can float a "+12 XP". */
+    val gained = kotlinx.coroutines.flow.MutableSharedFlow<Int>(extraBufferCapacity = 16)
+
     /** XP needed to reach a level: 0, 100, 300, 600, 1000… */
     fun xpFor(level: Int) = 50 * level * (level - 1)
 
@@ -126,6 +129,7 @@ object Stats {
 
     fun award(xp: Int) {
         if (xp <= 0) return
+        gained.tryEmit(xp)
         val t = Srs.today()
         Prefs.update { s ->
             val streak = when {

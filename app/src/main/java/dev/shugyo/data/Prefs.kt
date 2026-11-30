@@ -24,6 +24,7 @@ data class Settings(
     val partnerName: String = "",            // a nickname for your partner, if you gave one
     val trialStyle: Int = 0,                 // Section Trial key terms: 0 mixed, 1 multiple choice only, 2 type everything
     val trialLength: Int = 2,                // Section Trial length: 0 quick, 1 half, 2 full
+    val calm: Boolean = false,               // Calm motion: no drifting backgrounds or bursts; creatures hold still
     // Progress across every study set.
     val xp: Int = 0,
     val streak: Int = 0,
@@ -61,6 +62,7 @@ object Prefs {
             readPopups = sp.getBoolean("readPopups", d.readPopups),
             trialStyle = sp.getInt("trialStyle", d.trialStyle),
             trialLength = sp.getInt("trialLength", d.trialLength),
+            calm = sp.getBoolean("calm", d.calm),
             partner = sp.getInt("partner", d.partner),
             partnerName = sp.getString("partnerName", d.partnerName) ?: "",
             xp = sp.getInt("xp", d.xp),
@@ -93,6 +95,7 @@ object Prefs {
             .putBoolean("readPopups", s.readPopups)
             .putInt("trialStyle", s.trialStyle)
             .putInt("trialLength", s.trialLength)
+            .putBoolean("calm", s.calm)
             .putInt("partner", s.partner)
             .putString("partnerName", s.partnerName)
             .putInt("xp", s.xp)

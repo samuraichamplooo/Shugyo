@@ -151,6 +151,15 @@ fun SettingsScreen() {
                 }
             }
 
+            SectionLabel("Look and feel")
+            InkCard(Modifier.fillMaxWidth()) {
+                ToggleRow(
+                    "Calm motion",
+                    "Still backgrounds, no bursts, and creatures that hold still. Saves a little battery.",
+                    s.calm,
+                ) { v -> Prefs.update { it.copy(calm = v) } }
+            }
+
             SectionLabel("Your partner")
             InkCard(Modifier.fillMaxWidth(), border = BattleColor.copy(alpha = 0.35f)) {
                 Text(

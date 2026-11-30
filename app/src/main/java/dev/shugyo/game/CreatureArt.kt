@@ -1,6 +1,21 @@
 package dev.shugyo.game
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.StartOffset
+import androidx.compose.animation.core.StartOffsetType
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.State
+import androidx.compose.ui.graphics.TransformOrigin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.random.Random
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -33,8 +48,10 @@ private val BandDark = Color(0xFFC1121F)
 private val Shade = Color(0xFF2E2925)
 
 /**
- * A creature, drawn by the app (no pictures needed). [hitKey] and [attackKey] play a shake or a lunge each
- * time they change; [fainted] tips it over and fades it.
+ * A creature, drawn by the app (no pictures needed). It breathes, blinks, twitches its ears and sways its tail
+ * (partners also flap wings, flutter ribbons and flicker flames). [hitKey] and [attackKey] play a shake or a
+ * lunge each time they change; [cheerKey] makes it hop for joy; [fainted] tips it over and fades it.
+ * [bob] false keeps it still (long lists).
  */
 @Composable
 fun CreatureView(
@@ -47,9 +64,12 @@ fun CreatureView(
     attackKey: Int = 0,
     fainted: Boolean = false,
     bob: Boolean = true,
+    cheerKey: Int = 0,
 ) {
+    val lively = bob && !silhouette && Motion.lively
+    val life = if (lively) rememberLife(cheerKey, hitKey) else null
     val idle = rememberInfiniteTransition(label = "idle")
-    val lift by idle.animateFloat(0f, 1f, infiniteRepeatable(tween(1100), RepeatMode.Reverse), label = "lift")
+    val lift = if (bob) idle.animateFloat(0f, 1f, infiniteRepeatable(tween(1100), RepeatMode.Reverse), label = "lift") else null
     val shake = remember { Animatable(0f) }
     val lunge = remember { Animatable(0f) }
     val flash = remember { Animatable(0f) }
@@ -70,19 +90,26 @@ fun CreatureView(
     Canvas(
         modifier.graphicsLayer {
             val w = size.width
+            val hop = life?.hop?.value ?: 0f
+            val squash = life?.squash?.value ?: 0f
+            val breathe = life?.breathe?.value ?: 0f
             translationX = shake.value * w * 0.06f + lunge.value * w * 0.14f * (if (faceLeft) -1f else 1f)
-            translationY = (if (bob && !fainted) -lift * w * 0.025f else 0f) + faint.value * w * 0.12f
+            translationY = (if (lift != null && !fainted) -lift.value * w * 0.025f else 0f) + faint.value * w * 0.12f - hop * w * 0.16f
             rotationZ = faint.value * 80f * (if (faceLeft) -1f else 1f)
             alpha = 1f - faint.value * 0.6f
+            transformOrigin = TransformOrigin(0.5f, 0.93f)
+            scaleY = 1f + breathe * 0.028f + hop * 0.07f - squash * 0.12f
+            scaleX = 1f - breathe * 0.012f - hop * 0.04f + squash * 0.1f
         },
     ) {
         val mirror = faceLeft
+        val pose = life?.pose()
         val partner = species.key.removePrefix("starter:").takeIf { species.key.startsWith("starter:") }?.toIntOrNull()
         val draw: DrawScope.() -> Unit = {
             if (partner != null && PartnerArt.has(partner)) {
-                with(PartnerArt) { drawPartner(partner, stage, silhouette, flash.value) }
+                with(PartnerArt) { drawPartner(partner, stage, silhouette, flash.value, pose) }
             } else {
-                drawCreature(species, stage, silhouette, flash.value)
+                drawCreature(species, stage, silhouette, flash.value, pose)
             }
         }
         if (mirror) {
@@ -93,8 +120,133 @@ fun CreatureView(
     }
 }
 
+/** Whether creatures move about (off in Calm motion, see Settings). */
+object Motion {
+    var lively by mutableStateOf(true)
+}
+
+/** The idle motion of one creature. Values are read while drawing, so only the drawing repeats each frame. */
+private class Life(
+    val breathe: State<Float>,
+    val sway: State<Float>,
+    val quick: State<Float>,
+    val flap: State<Float>,
+    val flutter: State<Float>,
+    val flick: State<Float>,
+    val glow: State<Float>,
+    val twinkle: State<Float>,
+    val blink: Animatable<Float, AnimationVector1D>,
+    val wince: Animatable<Float, AnimationVector1D>,
+    val earL: Animatable<Float, AnimationVector1D>,
+    val earR: Animatable<Float, AnimationVector1D>,
+    val perk: Animatable<Float, AnimationVector1D>,
+    val wagAmp: Animatable<Float, AnimationVector1D>,
+    val joy: Animatable<Float, AnimationVector1D>,
+    val hop: Animatable<Float, AnimationVector1D>,
+    val squash: Animatable<Float, AnimationVector1D>,
+) {
+    fun pose(): Pose {
+        val excited = maxOf(wagAmp.value, joy.value)
+        return Pose(
+            blink = maxOf(blink.value, wince.value),
+            earL = earL.value + perk.value,
+            earR = earR.value + perk.value,
+            tail = sway.value * (7f + 9f * joy.value),
+            wag = sway.value * 5f + quick.value * 16f * excited,
+            wing = flap.value * (5f + 12f * joy.value),
+            cloth = flutter.value * 5f,
+            glow = glow.value,
+            flicker = flick.value,
+            twinkle = twinkle.value,
+        )
+    }
+}
+
+@Composable
+private fun rememberLife(cheerKey: Int, hitKey: Int): Life {
+    val t = rememberInfiniteTransition(label = "life")
+    // Each creature starts at its own point in the cycle, so two on screen don't move in step.
+    val phase = remember { Random.nextInt(0, 10_000) }
+    fun spec(ms: Int, easing: Easing = FastOutSlowInEasing) =
+        infiniteRepeatable<Float>(tween(ms, easing = easing), RepeatMode.Reverse, StartOffset(phase % (ms * 2), StartOffsetType.FastForward))
+    val breathe = t.animateFloat(0f, 1f, spec(1700), label = "breathe")
+    val sway = t.animateFloat(-1f, 1f, spec(1400), label = "sway")
+    val quick = t.animateFloat(-1f, 1f, spec(140, LinearEasing), label = "quick")
+    val flap = t.animateFloat(-1f, 1f, spec(950), label = "flap")
+    val flutter = t.animateFloat(-1f, 1f, spec(520), label = "flutter")
+    val flick = t.animateFloat(-1f, 1f, spec(210, LinearEasing), label = "flick")
+    val glow = t.animateFloat(0f, 1f, spec(1500), label = "glow")
+    val twinkle = t.animateFloat(0f, 1f, spec(900), label = "twinkle")
+    val life = remember {
+        Life(
+            breathe, sway, quick, flap, flutter, flick, glow, twinkle,
+            Animatable(0f), Animatable(0f), Animatable(0f), Animatable(0f), Animatable(0f), Animatable(0f),
+            Animatable(0f), Animatable(0f), Animatable(0f),
+        )
+    }
+    // Blink every few seconds, sometimes twice.
+    LaunchedEffect(Unit) {
+        delay(Random.nextLong(300, 2500))
+        while (true) {
+            life.blink.animateTo(1f, tween(70))
+            life.blink.animateTo(0f, tween(120))
+            if (Random.nextInt(4) == 0) {
+                delay(110)
+                life.blink.animateTo(1f, tween(70))
+                life.blink.animateTo(0f, tween(120))
+            }
+            delay(Random.nextLong(2200, 5600))
+        }
+    }
+    // An ear flick now and then.
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(Random.nextLong(2800, 7000))
+            val ear = if (Random.nextBoolean()) life.earL else life.earR
+            ear.animateTo(16f, tween(70))
+            ear.animateTo(0f, spring(dampingRatio = 0.3f, stiffness = 420f))
+        }
+    }
+    // A happy tail wag (or wing ruffle) every so often.
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(Random.nextLong(5000, 11000))
+            life.wagAmp.animateTo(1f, tween(200))
+            delay(Random.nextLong(700, 1500))
+            life.wagAmp.animateTo(0f, tween(500))
+        }
+    }
+    // Cheering: a hop with a squash on landing, ears up, tail going.
+    LaunchedEffect(cheerKey) {
+        if (cheerKey == 0) return@LaunchedEffect
+        launch {
+            life.perk.animateTo(-12f, tween(90))
+            life.perk.animateTo(0f, spring(dampingRatio = 0.35f, stiffness = 300f))
+        }
+        launch {
+            life.joy.animateTo(1f, tween(120))
+            delay(900)
+            life.joy.animateTo(0f, tween(600))
+        }
+        for (height in listOf(1f, 0.45f)) {
+            life.hop.animateTo(height, tween(170, easing = FastOutSlowInEasing))
+            life.hop.animateTo(0f, tween(170, easing = FastOutLinearInEasing))
+            life.squash.animateTo(1f, tween(60))
+            life.squash.animateTo(0f, spring(dampingRatio = 0.4f, stiffness = 500f))
+        }
+    }
+    // Ouch: a wince.
+    LaunchedEffect(hitKey) {
+        if (hitKey == 0) return@LaunchedEffect
+        life.wince.snapTo(1f)
+        delay(260)
+        life.wince.animateTo(0f, tween(160))
+    }
+    return life
+}
+
 /** Draws [sp] in a 100×100 box scaled to fit, standing on the bottom. */
-fun DrawScope.drawCreature(sp: Species, stage: Int, silhouette: Boolean, flash: Float = 0f) {
+fun DrawScope.drawCreature(sp: Species, stage: Int, silhouette: Boolean, flash: Float = 0f, pose: Pose? = null) {
     val box = min(size.width, size.height)
     val ox = (size.width - box) / 2f
     val oy = (size.height - box) / 2f
@@ -140,6 +292,7 @@ fun DrawScope.drawCreature(sp: Species, stage: Int, silhouette: Boolean, flash: 
     }
 
     // Tail (behind the body).
+    withTransform({ if (pose != null) rotate(pose.tail * 1.3f + pose.wag * 0.6f, Offset(X(cx + rx - 6), Y(cy + 10))) }) {
     when (sp.tail) {
         1 -> {
             oval(cx + rx + 1, cy + 9, 8.5f, 8.5f, main)
@@ -155,9 +308,12 @@ fun DrawScope.drawCreature(sp: Species, stage: Int, silhouette: Boolean, flash: 
         }
         4 -> fill(path { m(cx + rx - 8, cy + 2); l(cx + rx + 14, cy - 12); l(cx + rx + 10, cy + 16); close() }, dark)
     }
+    }
 
     // Ears, horns and the like.
-    for (sx in listOf(-1f, 1f)) {
+    for (sx in listOf(-1f, 1f)) withTransform({
+        if (pose != null) rotate(if (sx < 0) -pose.earL else pose.earR, Offset(X(cx + sx * rx * 0.45f), Y(top + 8)))
+    }) {
         when (sp.ears) {
             0 -> {
                 oval(cx + sx * rx * 0.62f, top + 7, 8.5f, 8.5f, main)
@@ -227,6 +383,7 @@ fun DrawScope.drawCreature(sp: Species, stage: Int, silhouette: Boolean, flash: 
     oval(cx + 17, fy + 7, 4f, 2.6f, Blush, 0.55f)
     for (sx in listOf(-1f, 1f)) {
         val ex = cx + sx * 9.5f
+        withTransform({ if (pose != null) scale(1f, 1f - 0.9f * pose.blink, Offset(X(ex), Y(fy))) }) {
         when (sp.eyes) {
             2 -> line(path { m(ex - 4, fy + 1.5f); q(ex, fy - 4, ex + 4, fy + 1.5f) }, Ink, 2.4f)
             3 -> {
@@ -241,6 +398,7 @@ fun DrawScope.drawCreature(sp: Species, stage: Int, silhouette: Boolean, flash: 
         }
         if (sp.eyes == 1) {
             fill(path { m(ex - sx * 5, fy - 8.5f); l(ex + sx * 3.5f, fy - 6); l(ex + sx * 3.2f, fy - 4.6f); l(ex - sx * 5.2f, fy - 7); close() }, Ink)
+        }
         }
     }
     val my = fy + 8.5f

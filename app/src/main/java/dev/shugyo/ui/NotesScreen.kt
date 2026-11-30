@@ -41,7 +41,7 @@ fun NotesScreen(deckId: String, startTab: Int) {
     var search by remember { mutableStateOf("") }
     val tabs = listOf("Overview", "Terms ${deck.terms.size}", "Tables ${deck.tables.size}", "Diagrams ${deck.figures.size}")
 
-    Screen("Notes", subtitle = deck.title) {
+    Screen("Notes", subtitle = deck.title, buddy = true) {
         Row(
             Modifier
                 .fillMaxWidth()

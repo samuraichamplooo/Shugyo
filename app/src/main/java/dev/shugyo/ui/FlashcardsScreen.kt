@@ -85,7 +85,7 @@ fun FlashcardsScreen(deckId: String, all: Boolean, starredOnly: Boolean) {
     val total = done + queue.size
 
     Screen(
-        "Wild Encounters", subtitle = deck.title,
+        "Wild Encounters", subtitle = deck.title, buddy = true,
         actions = {
             Text(
                 if (definitionFirst) "Def → Term" else "Term → Def",
@@ -153,7 +153,7 @@ fun FlashcardsScreen(deckId: String, all: Boolean, starredOnly: Boolean) {
                 .padding(start = 16.dp, end = 16.dp, top = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CreatureView(creature, Modifier.size(70.dp), faceLeft = true, hitKey = startle, attackKey = happy)
+            CreatureView(creature, Modifier.size(70.dp), faceLeft = true, hitKey = startle, cheerKey = happy)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
@@ -199,6 +199,7 @@ fun FlashcardsScreen(deckId: String, all: Boolean, starredOnly: Boolean) {
                             p.cards[cardId] = next
                             if (cardId.startsWith("t:")) p.seen.add(cardId.removePrefix("t:"))
                             if (g == Srs.Grade.AGAIN) startle++ else happy++
+                            Fx.answer(g != Srs.Grade.AGAIN, spark = false)
                             if (before < Srs.MASTERED_BOX && next.box >= Srs.MASTERED_BOX) {
                                 if (cardId.startsWith("t:")) p.friends.add(cardId.removePrefix("t:"))
                                 cheer = "🤝 You befriended ${creature.name}!"

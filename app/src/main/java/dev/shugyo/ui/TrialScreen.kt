@@ -163,7 +163,7 @@ fun TrialScreen(deckId: String, section: String) {
                 .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (partner != null) CreatureView(partner.first, Modifier.size(64.dp), stage = partner.second, attackKey = hits, hitKey = hurt)
+            if (partner != null) CreatureView(partner.first, Modifier.size(64.dp), stage = partner.second, attackKey = hits, hitKey = hurt, cheerKey = hits)
             Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                 Text(keeper.name, color = Faint, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Bar(hp, if (hp < 0.25f) Bad else BattleColor, height = 8.dp)
@@ -311,6 +311,7 @@ private fun RecallCard(r: Trials.Recall, all: List<Term>, style: Int, onAnswer: 
     fun answer(ok: Boolean) {
         if (result != null) return
         result = ok
+        Fx.answer(ok, spark = r.format == Trials.Format.TYPE)
         onAnswer(ok)
     }
     InkCard(Modifier.fillMaxWidth()) {

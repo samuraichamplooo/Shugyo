@@ -1,5 +1,7 @@
 package dev.shugyo.ui
 
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -52,11 +54,7 @@ fun HomeScreen(loaded: Boolean) {
     var adding by remember { mutableStateOf(false) }
     val importers = rememberImporters(onAdded = { Nav.go(Route.Build) })
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Ink),
-    ) {
+    Box(Modifier.fillMaxSize()) {
         LazyColumn(
             Modifier
                 .fillMaxSize()
@@ -135,7 +133,7 @@ fun HomeScreen(loaded: Boolean) {
             val groups = decks.groupBy { it.subject.ifBlank { "Other" } }
             groups.forEach { (subject, list) ->
                 item(key = "h:$subject") { SectionLabel(subject) }
-                items(list, key = { it.id }) { d -> DeckRow(d, tick) }
+                items(list, key = { it.id }) { d -> Box(Modifier.enter(list.indexOf(d) + 1)) { DeckRow(d, tick) } }
             }
         }
 
@@ -211,7 +209,7 @@ private fun TrainerCard(xp: Int, goal: Int) {
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 dev.shugyo.game.Creatures.starters.forEach {
-                    dev.shugyo.game.CreatureView(it.species, Modifier.size(72.dp))
+                    dev.shugyo.game.CreatureView(it.species, Modifier.size(72.dp), stage = 1)
                 }
             }
         }
@@ -219,10 +217,22 @@ private fun TrainerCard(xp: Int, goal: Int) {
     }
     val (partner, stage) = dev.shugyo.game.Creatures.partner()
     val evolveAt = dev.shugyo.game.Creatures.nextEvolution(level)
-    InkCard {
+    var pets by remember { mutableIntStateOf(0) }
+    InkCard(tint = Gold) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(contentAlignment = Alignment.BottomEnd) {
-                dev.shugyo.game.CreatureView(partner, Modifier.size(96.dp), stage = stage)
+                // Tap your partner and it hops.
+                dev.shugyo.game.CreatureView(
+                    partner,
+                    Modifier
+                        .size(96.dp)
+                        .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) {
+                            pets++
+                            Fx.pop(listOf("♥", "♪", "✨", "!").random(), Gold, center = true)
+                        },
+                    stage = stage,
+                    cheerKey = pets,
+                )
                 Ring(today.toFloat() / goal.coerceAtLeast(1), Gold, size = 34.dp, stroke = 4.dp) {
                     Text("$today", color = Paper, fontWeight = FontWeight.Bold, fontSize = 9.sp)
                 }

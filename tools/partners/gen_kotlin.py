@@ -15,9 +15,9 @@ for name, fn in ANIMALS:
             if sh[0] == 'g': rot = (sh[1], sh[2], sh[3]); continue
             if sh[0] == '/g': rot = (0, 50, 93); continue
             if sh[0] == 'mark': continue
-            kind, data, color, alpha, width = sh
+            kind, data, color, alpha, width, part = sh
             c = color.lstrip('#').upper()
-            r = f"{num(rot[0])};{num(rot[1])};{num(rot[2])}"
+            r = f"{num(rot[0])};{num(rot[1])};{num(rot[2])};{part[0]};{num(part[1])};{num(part[2])}"
             if kind == 'e':
                 d = ",".join(num(v) for v in data)
             else:
@@ -28,7 +28,8 @@ for name, fn in ANIMALS:
 
 out = ['package dev.shugyo.game', '',
        '// Made by tools/partners/animals.py — edit the drawings there, then run gen_kotlin.py.',
-       '// Each line: kind (e oval, f fill, s stroke); colour; alpha; stroke width; rotation°; pivot x; pivot y; data.',
+       '// Each line: kind (e oval, f fill, s stroke); colour; alpha; stroke width; rotation°; pivot x; pivot y;',
+       '// moving part (E eye, L/R ear, T/U/Q tail, W/V wing, A aura, F flame, S star, C cloth, - still); its pivot x; y; data.',
        '// Ovals: cx,cy,rx,ry. Others: SVG path data. Everything sits in a 100×100 box standing on y = 93.',
        '',
        'internal object PartnerData {',

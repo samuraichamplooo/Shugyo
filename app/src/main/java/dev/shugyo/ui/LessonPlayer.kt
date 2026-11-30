@@ -127,6 +127,7 @@ fun LessonPlayer(deckId: String, index: Int) {
     Screen(
         "Objective ${index + 1} of ${deck.objectives.size}",
         subtitle = deck.title,
+        buddy = true,
         actions = {
             TextButton(onClick = { Nav.go(Route.Lesson(deck.id, index)) }) { Text("Notes", color = LearnColor) }
         },
@@ -189,7 +190,7 @@ fun LessonPlayer(deckId: String, index: Int) {
                     is Page.Check -> {
                         // The Sensei's challenge: every right answer lands a hit.
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            CreatureView(sensei, Modifier.size(84.dp), faceLeft = true, hitKey = right, attackKey = wrong)
+                            CreatureView(sensei, Modifier.size(84.dp), faceLeft = true, cheerKey = right, hitKey = wrong)
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
                                 Text("${sensei.name}'s challenge", color = Paper, fontWeight = FontWeight.Bold)

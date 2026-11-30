@@ -1,5 +1,13 @@
 package dev.shugyo.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -110,6 +118,7 @@ fun QuestionCard(q: Question, st: QState, onChecked: (Boolean) -> Unit) {
                 BigButton(
                     "Check", {
                         st.checked = true
+                        Fx.answer(q.isRight(st.picked), spark = false)
                         onChecked(q.isRight(st.picked))
                     },
                     Modifier.weight(1f), enabled = st.picked.isNotEmpty(),
@@ -119,6 +128,7 @@ fun QuestionCard(q: Question, st: QState, onChecked: (Boolean) -> Unit) {
             val ok = q.isRight(st.picked)
             Column(
                 Modifier
+                    .enter()
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(if (ok) GoodDeep else BadDeep)
@@ -142,20 +152,49 @@ fun QuestionCard(q: Question, st: QState, onChecked: (Boolean) -> Unit) {
 
 @Composable
 internal fun ChoiceRow(text: String, multi: Boolean, picked: Boolean, checked: Boolean, right: Boolean, onClick: () -> Unit) {
-    val (bg, border) = when {
+    val (bgTarget, borderTarget) = when {
         checked && right -> GoodDeep to Good
         checked && picked -> BadDeep to Bad
         picked -> SealDeep to Seal
         else -> CardHigh to Line
     }
+    val bg by animateColorAsState(bgTarget, tween(220), label = "bg")
+    val border by animateColorAsState(borderTarget, tween(220), label = "border")
+    // The moment an answer is checked: the right pick bursts, a wrong pick shakes, a missed right one pulses.
+    var was by remember { mutableStateOf(checked) }
+    var popKey by remember { mutableIntStateOf(0) }
+    var shakeKey by remember { mutableIntStateOf(0) }
+    val center = remember { floatArrayOf(0f, 0f) }
+    LaunchedEffect(checked) {
+        if (checked && !was) {
+            when {
+                picked && right -> {
+                    popKey++
+                    Fx.burst(Offset(center[0], center[1]).takeIf { it != Offset.Zero }, Good)
+                }
+                picked -> shakeKey++
+                right -> popKey++
+            }
+        }
+        was = checked
+    }
+    val src = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(14.dp)
     Row(
         Modifier
             .fillMaxWidth()
+            .onGloballyPositioned { c ->
+                val r = c.boundsInRoot()
+                center[0] = r.center.x
+                center[1] = r.center.y
+            }
+            .popOn(popKey)
+            .shakeOn(shakeKey)
+            .pressBounce(src, 0.02f)
             .clip(shape)
             .background(bg)
             .border(1.dp, border, shape)
-            .clickable(enabled = !checked, onClick = onClick)
+            .clickable(interactionSource = src, indication = androidx.compose.foundation.LocalIndication.current, enabled = !checked, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

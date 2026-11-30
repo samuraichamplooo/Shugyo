@@ -72,6 +72,7 @@ fun DeckScreen(deckId: String) {
     Screen(
         deck.title,
         subtitle = deck.subject,
+        buddy = true,
         actions = {
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More", tint = Paper) }
@@ -185,7 +186,7 @@ fun DeckScreen(deckId: String) {
                 }
             }
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.enter(1), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     ModeTile(
                         "⛩", "Dojo Journey", "${deck.objectives.size} dojos, each with a Sensei's lesson", LearnColor,
                         badge = if (learned < deck.objectives.size) "$learned/${deck.objectives.size} seals" else "all seals ✓",
@@ -199,7 +200,7 @@ fun DeckScreen(deckId: String) {
                 }
             }
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.enter(2), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     ModeTile(
                         "⚔️", "Battle Dojo", "${deck.questions.size} questions as turn-based battles", BattleColor,
                         badge = if (missed > 0) "$missed rematches" else "ready",
@@ -213,7 +214,7 @@ fun DeckScreen(deckId: String) {
                 }
             }
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.enter(3), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     ModeTile(
                         "📜", "Scrolls", "Notes: terms, tables & diagrams", QuizColor,
                         badge = "${deck.figures.size} diagrams",
@@ -312,7 +313,7 @@ private fun ModeTile(
         border = color.copy(alpha = if (locked) 0.15f else 0.35f),
         onClick = if (locked) null else onClick,
     ) {
-        Text(emoji, fontSize = 28.sp)
+        Text(emoji, fontSize = 28.sp, modifier = if (locked) Modifier else Modifier.floaty())
         Spacer(Modifier.height(8.dp))
         Text(title, color = if (locked) Faint else Paper, fontWeight = FontWeight.Bold, fontSize = 17.sp)
         Text(body, color = Faint, fontSize = 13.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 2.dp))
