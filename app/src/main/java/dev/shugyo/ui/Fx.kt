@@ -236,9 +236,16 @@ object Fx {
         line = SystemClock.uptimeMillis() to text
     }
 
-    private val rightLines = listOf("Nice!", "Sugoi!", "Yes!", "That's it!", "Yatta!", "Nailed it!", "Keep going!", "Sharp!")
-    private val streakLines = listOf("On fire! 🔥", "Unstoppable!", "Sensei mode!", "Can't miss!")
-    private val wrongLines = listOf("Hmm…", "We'll get it!", "Shake it off!", "Next one!", "Almost!", "Learn and go!")
+    // Japanese|English: the bubble shows the Japanese with its meaning underneath.
+    private val rightLines = listOf(
+        "すごい！|Amazing!", "やった！|You did it!", "その通り！|Exactly right!", "いいね！|Nice!",
+        "正解！|Correct!", "さすが！|Knew you had it!", "よし！|Alright!", "完璧！|Perfect!",
+    )
+    private val streakLines = listOf("絶好調！🔥|On a roll!", "止まらない！|Unstoppable!", "天才！|Genius!", "燃えてる！|You're on fire!")
+    private val wrongLines = listOf(
+        "惜しい！|So close!", "どんまい！|Don't sweat it!", "次いこう！|On to the next one!",
+        "大丈夫！|It's okay!", "頑張ろう！|Let's keep at it!", "覚えよう！|Let's learn this one!",
+    )
 }
 
 /** Drawn over everything; touches pass straight through. */
@@ -356,7 +363,7 @@ fun BuddyBubble(modifier: Modifier = Modifier) {
         if (line == null || SystemClock.uptimeMillis() - line.first > 1500) return@LaunchedEffect
         shown = line
         last = line.second
-        delay(1700)
+        delay(2300)
         if (shown == line) shown = null
     }
     val k by animateFloatAsState(if (shown != null) 1f else 0f, spring(dampingRatio = 0.5f, stiffness = 500f), label = "bubble")
@@ -374,7 +381,14 @@ fun BuddyBubble(modifier: Modifier = Modifier) {
             .clip(RoundedCornerShape(14.dp, 4.dp, 14.dp, 14.dp))
             .background(Paper)
             .padding(horizontal = 12.dp, vertical = 7.dp),
-    ) { Text(text, color = Ink, fontWeight = FontWeight.Bold, fontSize = 14.sp) }
+    ) {
+        val ja = text.substringBefore('|')
+        val en = text.substringAfter('|', "")
+        androidx.compose.foundation.layout.Column {
+            Text(ja, color = Ink, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            if (en.isNotEmpty()) Text(en, color = Ink.copy(alpha = 0.68f), fontWeight = FontWeight.SemiBold, fontSize = 11.sp, lineHeight = 13.sp)
+        }
+    }
 }
 
 // ================================================================ small motions for any element
