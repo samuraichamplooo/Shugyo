@@ -1,0 +1,222 @@
+package dev.shugyo.data
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import dev.shugyo.App
+import dev.shugyo.ai.Ai
+import dev.shugyo.build.BookText
+import dev.shugyo.build.Passages
+import dev.shugyo.build.JsonFix
+import dev.shugyo.build.Prompts
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import kotlin.random.Random
+
+/** A question on an exam, with the set it came from (its choices are already shuffled). */
+data class ExamItem(val deckId: String, val q: Question)
+
+/** An optional written question: explain an objective in your own words. */
+data class WrittenItem(val deckId: String, val objectiveId: String, val prompt: String)
+
+/** The AI's grade for a written answer (0–4). */
+data class WrittenGrade(
+    val score: Int,
+    val verdict: String,
+    val good: List<String>,
+    val missing: List<String>,
+    val wrong: List<String>,
+    val model: String,
+)
+
+/** An exam being taken (kept while you move around the app; one at a time). */
+class ExamSession(
+    val deckIds: List<String>,
+    val title: String,
+    val items: List<ExamItem>,
+    val written: List<WrittenItem>,
+    /** 0 = untimed. */
+    val seconds: Int,
+) {
+    val startedAt = System.currentTimeMillis()
+    val picked = mutableStateMapOf<Int, Set<Int>>()
+    val flagged = mutableStateMapOf<Int, Boolean>()
+    val answers = mutableStateMapOf<Int, String>()
+    val grades = mutableStateMapOf<Int, WrittenGrade>()
+    var at by mutableStateOf(0)
+    var finished by mutableStateOf(false)
+    var finishedAt by mutableLongStateOf(0L)
+    var grading by mutableStateOf(false)
+    var gradeError by mutableStateOf("")
+    var rewarded = false
+
+    val total get() = items.size
+    val answered get() = items.indices.count { picked[it]?.isNotEmpty() == true }
+    fun isRight(i: Int) = items[i].q.isRight(picked[i].orEmpty())
+    val right get() = items.indices.count { isRight(it) }
+    val percent get() = if (items.isEmpty()) 0 else (right * 100 + items.size / 2) / items.size
+
+    /** Seconds left (or 0 when untimed or done). */
+    fun left(now: Long = System.currentTimeMillis()): Int {
+        if (seconds <= 0) return 0
+        val end = (if (finished) finishedAt else now)
+        return (seconds - ((end - startedAt) / 1000).toInt()).coerceAtLeast(0)
+    }
+
+    val usedSeconds get() = (((if (finished) finishedAt else System.currentTimeMillis()) - startedAt) / 1000).toInt()
+}
+
+object Exam {
+    const val PASS = 80
+
+    /** The exam in progress, if any. */
+    var current by mutableStateOf<ExamSession?>(null)
+
+    fun grade(percent: Int) = when {
+        percent >= 90 -> "A"
+        percent >= 80 -> "B"
+        percent >= 70 -> "C"
+        percent >= 60 -> "D"
+        else -> "F"
+    }
+
+    /**
+     * Picks [count] questions (0 = all) spread evenly over every objective of [decks], so the whole
+     * chapter is tested. Within an objective it prefers questions about terms not asked yet (no
+     * near-repeats); with [weakFirst], questions you've missed or never seen come first.
+     */
+    fun pick(
+        decks: List<Deck>,
+        count: Int,
+        weakFirst: Boolean,
+        trueFalse: Boolean,
+        rnd: Random = Random,
+    ): List<ExamItem> {
+        val groups = ArrayList<MutableList<ExamItem>>()
+        for (d in decks) {
+            val p = Store.progress(d.id)
+            for (o in d.objectives) {
+                val qs = d.questionsFor(o).filter { trueFalse || it.type != QType.TF }
+                    .ifEmpty { d.questionsFor(o) }
+                if (qs.isEmpty()) continue
+                val ordered = if (weakFirst) {
+                    qs.shuffled(rnd).sortedByDescending { q ->
+                        val r = p.qRight[q.id] ?: 0
+                        val w = p.qWrong[q.id] ?: 0
+                        when {
+                            w > r -> 2
+                            r + w == 0 -> 1
+                            else -> 0
+                        }
+                    }
+                } else qs.shuffled(rnd)
+                groups.add(ordered.map { ExamItem(d.id, it) }.toMutableList())
+            }
+        }
+        if (groups.isEmpty()) return emptyList()
+        val want = if (count <= 0) groups.sumOf { it.size } else count
+        val out = ArrayList<ExamItem>()
+        val usedTerms = HashSet<String>()
+        val order = groups.shuffled(rnd)
+        // Round-robin over objectives; in each turn, take the first question about a term not used yet.
+        while (out.size < want && order.any { it.isNotEmpty() }) {
+            for (g in order) {
+                if (out.size >= want) break
+                if (g.isEmpty()) continue
+                val i = g.indexOfFirst { it.q.term.isEmpty() || (it.deckId + it.q.term) !in usedTerms }.takeIf { it >= 0 } ?: 0
+                val item = g.removeAt(i)
+                if (item.q.term.isNotEmpty()) usedTerms.add(item.deckId + item.q.term)
+                out.add(item.copy(q = item.q.shuffledChoices(rnd)))
+            }
+        }
+        return out.shuffled(rnd)
+    }
+
+    /** A few "explain it in your own words" questions, from different objectives. */
+    fun written(decks: List<Deck>, count: Int, rnd: Random = Random): List<WrittenItem> =
+        decks.flatMap { d -> d.objectives.filter { it.lesson.isNotEmpty() }.map { d to it } }
+            .shuffled(rnd).take(count)
+            .map { (d, o) -> WrittenItem(d.id, o.id, "In your own words: ${o.text.trim().trimEnd('.')}.") }
+
+    // ---------------------------------------------------------------- grading written answers
+
+    suspend fun gradeWritten(item: WrittenItem, answer: String): WrittenGrade {
+        val deck = Store.deck(item.deckId) ?: throw IllegalStateException("That study set is gone.")
+        val o = deck.objective(item.objectiveId) ?: throw IllegalStateException("That objective is gone.")
+        val key = StringBuilder()
+        key.append("Objective: ").append(o.text).append('\n')
+        o.lesson.forEach { key.append("- ").append(it.title).append(": ").append(it.text.replace("**", "")).append('\n') }
+        if (o.recap.isNotBlank()) key.append("Remember: ").append(o.recap).append('\n')
+        deck.termsFor(o).forEach { key.append("Term ").append(it.term).append(": ").append(it.definition).append('\n') }
+        deck.cardsFor(o).take(20).forEach { key.append("Fact: ").append(it.front).append(" ").append(it.back).append('\n') }
+        val book = BookText.read(deck.id)
+        if (book.isNotBlank()) {
+            val passages = Passages(book, deck).forObjectives(listOf(o.id), budget = 8_000, cap = 12_000)
+            if (passages.isNotBlank()) key.append("\nFrom the book:\n").append(passages).append('\n')
+        }
+        val user = "QUESTION: ${item.prompt}\n\nKEY:\n$key\nANSWER:\n${answer.trim().ifEmpty { "(blank)" }}\n\nGrade it as JSON."
+        val raw = Ai.ask(Prompts.gradeWritten(), user, maxTokens = 2000, json = true, quick = true)
+        val j = JsonFix.parse(raw) ?: throw IllegalStateException("The grader's answer was garbled. Try again.")
+        return WrittenGrade(
+            j.optInt("score").coerceIn(0, 4),
+            j.str("verdict"),
+            j.strList("good"),
+            j.strList("missing"),
+            j.strList("wrong"),
+            j.str("model"),
+        )
+    }
+
+    // ---------------------------------------------------------------- history
+
+    data class Record(val time: Long, val deckIds: List<String>, val title: String, val right: Int, val total: Int, val percent: Int, val seconds: Int)
+
+    private val file get() = File(App.instance.filesDir, "exams.json")
+
+    fun history(): List<Record> = try {
+        if (!file.exists()) emptyList()
+        else objects(JSONArray(file.readText())).map {
+            Record(it.optLong("time"), it.strList("decks"), it.str("title"), it.optInt("right"), it.optInt("total"), it.optInt("percent"), it.optInt("seconds"))
+        }
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    fun historyFor(deckId: String) = history().filter { deckId in it.deckIds }
+
+    fun best(deckId: String): Record? = historyFor(deckId).filter { it.deckIds.size == 1 }.maxByOrNull { it.percent }
+
+    /** Saves a finished exam, records each answer in your progress (so missed ones come back), awards XP once. */
+    fun finish(s: ExamSession): Int {
+        if (s.rewarded) return 0
+        s.rewarded = true
+        val touched = HashSet<String>()
+        s.items.forEachIndexed { i, it ->
+            val p = Store.progress(it.deckId)
+            if (s.isRight(i)) p.qRight[it.q.id] = (p.qRight[it.q.id] ?: 0) + 1
+            else p.qWrong[it.q.id] = (p.qWrong[it.q.id] ?: 0) + 1
+            touched.add(it.deckId)
+        }
+        touched.forEach { Store.progressChanged(it) }
+        val rec = Record(System.currentTimeMillis(), s.deckIds, s.title, s.right, s.total, s.percent, s.usedSeconds)
+        try {
+            val all = (history() + rec).takeLast(60)
+            file.writeText(
+                JSONArray(
+                    all.map {
+                        JSONObject().put("time", it.time).put("decks", JSONArray(it.deckIds)).put("title", it.title)
+                            .put("right", it.right).put("total", it.total).put("percent", it.percent).put("seconds", it.seconds)
+                    }
+                ).toString()
+            )
+        } catch (e: Exception) {
+            // the result still shows
+        }
+        val xp = s.right * 5 + if (s.percent >= PASS) 150 else 0
+        Stats.award(xp)
+        return xp
+    }
+}

@@ -21,6 +21,11 @@ sealed interface Route {
     /** What the deep check found and fixed, and how well each objective is covered. */
     data class Report(val deckId: String) : Route
     data object Partner : Route
+    /** The exam hall: pick sets, length and pace. */
+    data class ExamSetup(val deckId: String) : Route
+    /** Taking the exam in progress ([dev.shugyo.data.Exam.current]). */
+    data object Exam : Route
+    data object ExamResults : Route
 }
 
 object Nav {

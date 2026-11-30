@@ -162,11 +162,6 @@ fun SettingsScreen() {
                 GhostButton(if (dev.shugyo.game.Creatures.hasPartner()) "Change partner" else "Choose a partner", { Nav.go(Route.Partner) })
             }
 
-            SectionLabel("Coming next")
-            InkCard(Modifier.fillMaxWidth()) {
-                Text("🏯 Exams", color = Paper, fontWeight = FontWeight.SemiBold)
-                Text("Timed mock exams across chapters, as an elite battle.", color = Faint, fontSize = 13.sp)
-            }
             Spacer(Modifier.height(24.dp))
         }
     }

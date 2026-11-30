@@ -164,6 +164,19 @@ Include EVERY objective listed under WORK ON, in that order.
 - Use the objective ids exactly. Keep the JSON valid and escape quotes inside strings.
 """.trim()
 
+    /** Grades an optional written exam answer against what the set (and the book) teaches. */
+    fun gradeWritten(): String = """
+You grade a student's written exam answer fairly and kindly, like a good instructor for ${Prefs.current.audience}. You get the QUESTION, the KEY (what the course material says) and the student's ANSWER.
+
+Reply with ONE JSON object only, no markdown:
+{"score": 0, "verdict": "", "good": [""], "missing": [""], "wrong": [""], "model": ""}
+- "score": 4 = complete and correct; 3 = mostly complete with small gaps; 2 = about half of the key points; 1 = a little is right; 0 = blank, off-topic or wrong.
+- "verdict": one short, encouraging line.
+- "good": the specific points they got right. "missing": the important points from the KEY they left out. "wrong": anything incorrect, each with the correction.
+- "model": a model answer in 3–6 plain sentences, the way a top student would write it.
+- Grade only against the KEY's content. Don't take points off for spelling, grammar or wording.
+""".trim()
+
     /** Deep check: reads the book one section at a time and adds whatever the set doesn't teach yet. */
     fun sweep(): String = """
 You make sure a study set leaves nothing out. A student for ${Prefs.current.audience} will study ONLY this set, never the book. You get one SECTION of the textbook, the set's OBJECTIVES (with ids), and WHAT THE SET TEACHES (lesson steps, flashcard fronts, key terms, tables and figures).

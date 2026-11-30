@@ -169,6 +169,9 @@ fun Root(activity: Activity) {
                 is Route.Battle -> BattleScreen(route.deckId, route.objectiveId)
                 is Route.Codex -> CodexScreen(route.deckId)
                 is Route.Report -> ReportScreen(route.deckId)
+                is Route.ExamSetup -> ExamSetupScreen(route.deckId)
+                Route.Exam -> ExamScreen()
+                Route.ExamResults -> ExamResultsScreen()
                 Route.Partner -> Screen("Your partner") { StarterPicker(Modifier.weight(1f)) { Nav.back() } }
             }
         }

@@ -141,7 +141,7 @@ fun QuestionCard(q: Question, st: QState, onChecked: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun ChoiceRow(text: String, multi: Boolean, picked: Boolean, checked: Boolean, right: Boolean, onClick: () -> Unit) {
+internal fun ChoiceRow(text: String, multi: Boolean, picked: Boolean, checked: Boolean, right: Boolean, onClick: () -> Unit) {
     val (bg, border) = when {
         checked && right -> GoodDeep to Good
         checked && picked -> BadDeep to Bad

@@ -219,10 +219,11 @@ fun DeckScreen(deckId: String) {
                         badge = "${deck.figures.size} diagrams",
                         modifier = Modifier.weight(1f),
                     ) { Nav.go(Route.Notes(deck.id)) }
+                    val best = remember(deck.id, dev.shugyo.data.Exam.current?.finished) { dev.shugyo.data.Exam.best(deck.id) }
                     ModeTile(
-                        "🏯", "Exam", "Timed mock exams across chapters", Color(0xFF9AA4B2),
-                        badge = "coming next", locked = true, modifier = Modifier.weight(1f),
-                    ) {}
+                        "🏯", "Exam", "Timed mock exam: beat the Shihan", Gold,
+                        badge = best?.let { "best ${it.percent}%" } ?: "new", modifier = Modifier.weight(1f),
+                    ) { Nav.go(Route.ExamSetup(deck.id)) }
                 }
             }
             if (deck.source.startsWith("http")) {
