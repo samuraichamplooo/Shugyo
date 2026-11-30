@@ -20,11 +20,43 @@ object Srs {
     fun termCard(t: Term) = "t:${t.id}"
     fun figureCard(f: Figure) = "f:${f.id}"
     fun factCard(c: FactCard) = "c:${c.id}"
+    fun outcomeCard(o: Objective) = "o:${o.id}"
+    fun conceptCard(o: Objective, i: Int) = "l:${o.id}:$i"
+
+    /** The lesson steps worth a card: the ones that teach something (not a one-line hello). */
+    fun concepts(o: Objective): List<Int> = o.lesson.indices.filter { o.lesson[it].text.length >= 60 }
+
+    /** Key terms, facts and explained diagrams: what a set's mastery is measured on. */
+    fun coreIds(deck: Deck): List<String> =
+        deck.terms.map { termCard(it) } + deck.cards.map { factCard(it) } +
+            deck.figures.filter { it.explain.isNotBlank() }.map { figureCard(it) }
+
+    /**
+     * Every card with the objective it belongs to, in the book's order: for each learning outcome, its
+     * outcome card, the lesson's concepts, then its key terms, facts and diagrams.
+     */
+    fun inBookOrder(deck: Deck): List<Pair<String, String>> {
+        val out = ArrayList<Pair<String, String>>()
+        val seen = HashSet<String>()
+        fun add(id: String, oid: String) {
+            if (seen.add(id)) out.add(id to oid)
+        }
+        for (o in deck.objectives) {
+            if (o.answer.isNotBlank()) add(outcomeCard(o), o.id)
+            for (i in concepts(o)) add(conceptCard(o, i), o.id)
+            for (t in deck.termsFor(o)) if (t.objective == o.id || deck.objective(t.objective) == null) add(termCard(t), o.id)
+            for (c in deck.cardsFor(o)) add(factCard(c), o.id)
+            for (f in deck.figuresFor(o)) if (f.explain.isNotBlank()) add(figureCard(f), o.id)
+        }
+        for (t in deck.terms) add(termCard(t), t.objective)
+        for (id in cardIds(deck)) add(id, "")
+        return out
+    }
 
     /** Every flashcard in a set: its key terms, its fact cards, then its explained diagrams. */
     fun cardIds(deck: Deck): List<String> =
-        deck.terms.map { termCard(it) } + deck.cards.map { factCard(it) } +
-            deck.figures.filter { it.explain.isNotBlank() }.map { figureCard(it) }
+        coreIds(deck) + deck.objectives.filter { it.answer.isNotBlank() }.map { outcomeCard(it) } +
+            deck.objectives.flatMap { o -> concepts(o).map { conceptCard(o, it) } }
 
     fun grade(s: CardState?, g: Grade): CardState {
         val cur = s ?: CardState()
@@ -71,7 +103,7 @@ object Srs {
 
     /** 0..1: how well you know a set, from cards, objectives and quiz answers. */
     fun mastery(deck: Deck, p: Progress): Float {
-        val ids = cardIds(deck)
+        val ids = coreIds(deck)
         val cards = if (ids.isEmpty()) 0f else
             ids.sumOf { min(p.cards[it]?.box ?: 0, MASTERED_BOX) }.toFloat() / (MASTERED_BOX * ids.size)
         val objectives = if (deck.objectives.isEmpty()) cards else

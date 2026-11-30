@@ -1,5 +1,7 @@
 package dev.shugyo.ui
 
+import dev.shugyo.data.Prefs
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -51,27 +53,47 @@ import dev.shugyo.game.CreatureView
 import dev.shugyo.game.Creatures
 import dev.shugyo.game.Species
 
-/** Spaced-repetition flashcards: due cards first, then today's new ones. */
+/** The kinds of flashcard (by the letter their ids start with), as the filter chips name them. */
+private val cardKinds = listOf('t' to "Key terms", 'l' to "Concepts", 'o' to "Outcomes", 'c' to "Facts", 'f' to "Diagrams")
+
+/**
+ * Flashcards. "Today" is spaced repetition: due cards first, then today's new ones. "All" and each book
+ * section (13.1, 13.2…) show every card there straight away, nothing to unlock: the outcome, the lesson's
+ * concepts, then the key terms, facts and diagrams, in the book's order (or shuffled).
+ */
 @Composable
 fun FlashcardsScreen(deckId: String, all: Boolean, starredOnly: Boolean) {
     val decks by Store.decks.collectAsState()
     val deck = decks.firstOrNull { it.id == deckId } ?: return
     val p = Store.progress(deck.id)
-    var everything by remember { mutableStateOf(all) }
+    val settings by Prefs.settings.collectAsState()
+    val kinds = settings.cardKinds.ifEmpty { "tlocf" }
+    var scope by remember { mutableStateOf(if (starredOnly) "starred" else if (all) "all" else "today") }
+    var shuffle by remember { mutableStateOf(true) }
     var definitionFirst by remember { mutableStateOf(false) }
-    val queue = remember(everything) {
+    val order = remember(deck) { Srs.inBookOrder(deck) }
+    val objectiveOf = remember(order) { order.toMap() }
+    fun sectionOf(id: String) = deck.objective(objectiveOf[id].orEmpty())?.section?.substringBefore(' ').orEmpty()
+    fun kindOk(id: String) = id.firstOrNull()?.let { it in kinds } ?: false
+    val sections = remember(deck) { deck.objectives.map { it.section.substringBefore(' ') }.filter { it.isNotBlank() }.distinct() }
+    val counts = remember(order, kinds) { order.filter { kindOk(it.first) }.groupingBy { sectionOf(it.first) }.eachCount() }
+    val present = remember(order) { order.mapNotNull { it.first.firstOrNull() }.toSet() }
+    val queue = remember(scope, kinds, shuffle) {
         mutableStateListOf<String>().apply {
+            val inOrder = order.map { it.first }.filter(::kindOk)
             val ids = when {
-                starredOnly -> Srs.cardIds(deck).filter { it in p.starred }
-                everything -> Srs.cardIds(deck).shuffled()
-                else -> Srs.dueCards(deck, p).shuffled() + Srs.newCards(deck, p).take(Srs.newLeftToday(p))
+                scope == "starred" -> inOrder.filter { it in p.starred }
+                scope == "today" ->
+                    Srs.dueCards(deck, p).filter(::kindOk).shuffled() + Srs.newCards(deck, p).filter(::kindOk).take(Srs.newLeftToday(p))
+                scope == "all" -> inOrder
+                else -> inOrder.filter { sectionOf(it) == scope.removePrefix("s:") }
             }
-            addAll(ids)
+            addAll(if (shuffle && scope != "today") ids.shuffled() else ids)
         }
     }
-    var done by remember(everything) { mutableIntStateOf(0) }
-    var known by remember(everything) { mutableIntStateOf(0) }
-    var xp by remember(everything) { mutableIntStateOf(0) }
+    var done by remember(scope, kinds, shuffle) { mutableIntStateOf(0) }
+    var known by remember(scope, kinds, shuffle) { mutableIntStateOf(0) }
+    var xp by remember(scope, kinds, shuffle) { mutableIntStateOf(0) }
     var flipped by remember { mutableStateOf(false) }
     var cheer by remember { mutableStateOf("") }
     var happy by remember { mutableIntStateOf(0) }
@@ -100,10 +122,37 @@ fun FlashcardsScreen(deckId: String, all: Boolean, starredOnly: Boolean) {
             )
         },
     ) {
+        CardFilters(
+            scopes = buildList {
+                add("today" to "Today")
+                add("all" to "All")
+                if (p.starred.isNotEmpty() || scope == "starred") add("starred" to "★ Starred")
+                sections.forEach { add("s:$it" to "$it · ${counts[it] ?: 0}") }
+            },
+            scope = scope,
+            onScope = { k ->
+                scope = k
+                shuffle = !k.startsWith("s:")
+                flipped = false
+            },
+            kinds = cardKinds.filter { it.first in present },
+            on = kinds,
+            onKind = { c ->
+                val next = if (c in kinds) kinds.replace(c.toString(), "") else kinds + c
+                if (next.isNotEmpty()) Prefs.update { it.copy(cardKinds = next) }
+                flipped = false
+            },
+            shuffle = if (scope == "today") null else shuffle,
+            onShuffle = {
+                shuffle = !shuffle
+                flipped = false
+            },
+        )
         if (queue.isEmpty()) {
             Column(
                 Modifier
-                    .fillMaxSize()
+                    .weight(1f)
+                    .fillMaxWidth()
                     .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
@@ -113,19 +162,25 @@ fun FlashcardsScreen(deckId: String, all: Boolean, starredOnly: Boolean) {
                     Text("Session complete!", style = MaterialTheme.typography.headlineSmall, color = Paper)
                     Spacer(Modifier.height(8.dp))
                     Text("$done cards · $known known · +$xp XP", color = Soft)
-                } else {
+                } else if (scope == "today") {
                     Text("🌸", fontSize = 56.sp)
                     Text("All caught up", style = MaterialTheme.typography.headlineSmall, color = Paper)
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        if (deck.terms.isEmpty()) "This set has no key terms yet." else "No cards are due right now. Come back tomorrow, or review everything now.",
+                        if (deck.terms.isEmpty()) "This set has no key terms yet." else "No cards are due right now. Pick a section above, or review everything now.",
                         color = Faint, textAlign = TextAlign.Center,
                     )
+                } else {
+                    Text("🃏", fontSize = 56.sp)
+                    Text("No cards here", style = MaterialTheme.typography.headlineSmall, color = Paper)
+                    Spacer(Modifier.height(8.dp))
+                    Text("Try turning on more card types above.", color = Faint, textAlign = TextAlign.Center)
                 }
                 Spacer(Modifier.height(24.dp))
-                if (deck.terms.isNotEmpty()) {
-                    BigButton("Review all ${Srs.cardIds(deck).size} cards", {
-                        everything = true
+                if (deck.terms.isNotEmpty() && scope != "all") {
+                    BigButton("Review all ${order.count { kindOk(it.first) }} cards", {
+                        scope = "all"
+                        shuffle = true
                         flipped = false
                     }, Modifier.fillMaxWidth(), color = CardsColor, textColor = Ink)
                     Spacer(Modifier.height(10.dp))
@@ -172,7 +227,8 @@ fun FlashcardsScreen(deckId: String, all: Boolean, starredOnly: Boolean) {
                 .fillMaxWidth()
                 .padding(16.dp),
         ) {
-            FlipCard(deck, cardId, flipped, definitionFirst) { flipped = !flipped }
+            val tag = deck.objective(objectiveOf[cardId].orEmpty())?.let { deck.outcomeLabel(it) }.orEmpty()
+            FlipCard(deck, cardId, tag, flipped, definitionFirst) { flipped = !flipped }
         }
         Column(
             Modifier
@@ -235,6 +291,8 @@ private fun creatureFor(deck: Deck, cardId: String): Species {
         cardId.startsWith("t:") -> deck.term(id)?.let { Creatures.forTerm(deck, it) }
         cardId.startsWith("c:") -> deck.card(id)?.let { Creatures.forKey(deck, cardId, it.objective) }
         cardId.startsWith("f:") -> deck.figure(id)?.let { Creatures.forKey(deck, cardId, it.objective) }
+        cardId.startsWith("o:") -> Creatures.forKey(deck, cardId, id)
+        cardId.startsWith("l:") -> Creatures.forKey(deck, cardId, id.substringBeforeLast(':'))
         else -> null
     } ?: Creatures.forKey(deck, cardId, "")
 }
@@ -256,7 +314,7 @@ private fun GradeButton(label: String, sub: String, color: Color, modifier: Modi
 }
 
 @Composable
-private fun FlipCard(deck: Deck, cardId: String, flipped: Boolean, definitionFirst: Boolean, onTap: () -> Unit) {
+private fun FlipCard(deck: Deck, cardId: String, tag: String, flipped: Boolean, definitionFirst: Boolean, onTap: () -> Unit) {
     val rotation by animateFloatAsState(if (flipped) 180f else 0f, tween(380), label = "flip")
     val showBack = rotation > 90f
     val shape = RoundedCornerShape(24.dp)
@@ -286,7 +344,56 @@ private fun FlipCard(deck: Deck, cardId: String, flipped: Boolean, definitionFir
             val term = if (cardId.startsWith("t:")) deck.term(cardId.removePrefix("t:")) else null
             val fig = if (cardId.startsWith("f:")) deck.figures.firstOrNull { it.id == cardId.removePrefix("f:") } else null
             val fact = if (cardId.startsWith("c:")) deck.card(cardId.removePrefix("c:")) else null
+            val outcome = if (cardId.startsWith("o:")) deck.objective(cardId.removePrefix("o:")) else null
+            val concept = if (cardId.startsWith("l:")) {
+                val rest = cardId.removePrefix("l:")
+                deck.objective(rest.substringBeforeLast(':'))?.lesson?.getOrNull(rest.substringAfterLast(':').toIntOrNull() ?: -1)
+            } else null
             when {
+                outcome != null && !showBack -> {
+                    Text("LEARNING OUTCOME", style = Label)
+                    Spacer(Modifier.height(12.dp))
+                    RichText(
+                        outcome.text, color = Paper,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 21.sp, lineHeight = 30.sp, textAlign = TextAlign.Center),
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text("Answer it from memory, then flip.", color = Faint, fontSize = 13.sp)
+                }
+                outcome != null -> {
+                    RichText(outcome.text, color = Faint, style = MaterialTheme.typography.bodyMedium.copy(textAlign = TextAlign.Center))
+                    Spacer(Modifier.height(14.dp))
+                    RichText(
+                        outcome.answer.ifBlank { outcome.recap.ifBlank { outcome.explain } }, color = Paper,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, lineHeight = 27.sp),
+                    )
+                }
+                concept != null && !showBack -> {
+                    Text("CONCEPT", style = Label)
+                    Spacer(Modifier.height(12.dp))
+                    Text(concept.title, color = Paper, fontFamily = Mincho, fontWeight = FontWeight.Bold, fontSize = 26.sp, textAlign = TextAlign.Center, lineHeight = 34.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Text("What's the idea? Say it, then flip.", color = Faint, fontSize = 13.sp)
+                }
+                concept != null -> {
+                    Text(concept.title, color = CardsColor, fontWeight = FontWeight.Bold, fontSize = 18.sp, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(10.dp))
+                    RichText(concept.text, color = Paper, style = MaterialTheme.typography.bodyLarge)
+                    concept.figure.takeIf { it.isNotBlank() }?.let { deck.figure(it) }?.let { fig ->
+                        Spacer(Modifier.height(12.dp))
+                        LocalImage(
+                            Store.figureFile(deck.id, fig),
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.White),
+                            contentScale = ContentScale.Fit,
+                        )
+                    }
+                    val names = concept.terms.mapNotNull { deck.term(it)?.term }
+                    if (names.isNotEmpty()) Back("🏷 Key terms", names.joinToString(" · "), NotesColor)
+                }
                 term != null && !showBack && !definitionFirst -> {
                     Text("TERM", style = Label)
                     Spacer(Modifier.height(12.dp))
@@ -349,6 +456,15 @@ private fun FlipCard(deck: Deck, cardId: String, flipped: Boolean, definitionFir
                 else -> Text("This card is missing.", color = Faint)
             }
         }
+        if (tag.isNotEmpty()) {
+            Text(
+                tag, color = CardsColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .graphicsLayer { rotationY = if (showBack) 180f else 0f }
+                    .padding(16.dp),
+            )
+        }
         Text(
             if (starred) "★" else "☆", color = if (starred) Gold else Faint, fontSize = 24.sp,
             modifier = Modifier
@@ -371,4 +487,52 @@ private fun Back(label: String, text: String, color: Color) {
     Text(label, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
     Spacer(Modifier.height(4.dp))
     RichText(text, color = Soft, style = MaterialTheme.typography.bodyMedium.copy(textAlign = TextAlign.Center))
+}
+
+/** Which cards: Today / All / Starred / a book section, and which kinds; plus shuffle (null: not offered). */
+@Composable
+private fun CardFilters(
+    scopes: List<Pair<String, String>>,
+    scope: String,
+    onScope: (String) -> Unit,
+    kinds: List<Pair<Char, String>>,
+    on: String,
+    onKind: (Char) -> Unit,
+    shuffle: Boolean?,
+    onShuffle: () -> Unit,
+) {
+    Column(Modifier.padding(top = 8.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            scopes.forEach { (key, label) -> FilterChip(label, key == scope, CardsColor) { onScope(key) } }
+        }
+        Row(
+            Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            kinds.forEach { (c, label) -> FilterChip(label, c in on, LearnColor) { onKind(c) } }
+            if (shuffle != null) FilterChip("🔀 Shuffle", shuffle, Gold, onShuffle)
+        }
+    }
+}
+
+@Composable
+private fun FilterChip(label: String, on: Boolean, color: Color, onClick: () -> Unit) {
+    Text(
+        label,
+        color = if (on) Ink else Soft,
+        fontSize = 12.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (on) color else CardHigh)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+    )
 }
