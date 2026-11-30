@@ -172,6 +172,7 @@ fun Root(activity: Activity) {
                 is Route.ExamSetup -> ExamSetupScreen(route.deckId)
                 Route.Exam -> ExamScreen()
                 Route.ExamResults -> ExamResultsScreen()
+                is Route.Trial -> TrialScreen(route.deckId, route.section)
                 Route.Partner -> Screen("Your partner") { StarterPicker(Modifier.weight(1f)) { Nav.back() } }
             }
         }

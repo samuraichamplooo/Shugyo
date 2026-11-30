@@ -17,6 +17,25 @@ internal class Passages(source: String, private val deck: Deck) {
     private val avgLen = len.average().takeIf { !it.isNaN() && it > 0 } ?: 1.0
     private val idf: Map<String, Double>
 
+    /** The book section each passage is in ("13.2"), or "" when it isn't in a numbered section. */
+    private val chunkSection: List<String> = run {
+        var cur = ""
+        chunks.map { c ->
+            var atStart = cur
+            var first = true
+            for (line in c.split('\n')) {
+                if (line.isBlank()) continue
+                val s = BookOutline.sectionStart(line)
+                if (s != null) {
+                    if (first) atStart = s
+                    cur = s
+                }
+                first = false
+            }
+            atStart
+        }
+    }
+
     /** Objective id → how well each passage fits it (0–1, 1 for its best passage). */
     private val fit: Map<String, DoubleArray>
 
@@ -30,7 +49,13 @@ internal class Passages(source: String, private val deck: Deck) {
         idf = df.mapValues { (_, f) -> ln(1.0 + (n - f + 0.5) / (f + 0.5)) }
         fit = deck.objectives.associate { o ->
             val q = query(o)
-            val raw = DoubleArray(n) { i -> score(q, i) }
+            // A passage from the objective's own book section counts for more; one from another section, for less.
+            val own = BookOutline.numberOf(o.section)
+            val raw = DoubleArray(n) { i ->
+                val sec = chunkSection[i]
+                val factor = if (own.isEmpty() || sec.isEmpty()) 1.0 else if (sec == own) 1.6 else 0.45
+                score(q, i) * factor
+            }
             val top = raw.maxOrNull()?.takeIf { it > 0 } ?: 1.0
             o.id to DoubleArray(n) { raw[it] / top }
         }

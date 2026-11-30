@@ -42,7 +42,19 @@ object BookText {
             map[header] = text
         }
         file(deckId).writeText(map.values.joinToString("\n\n") { it.trim() } + "\n")
+        outline(deckId)
         return info(deckId)
+    }
+
+    /** Puts the set's objectives into the book's sections (adding outcomes it lacks). Returns true if it changed. */
+    fun outline(deckId: String): Boolean {
+        val deck = Store.deck(deckId) ?: return false
+        val book = read(deckId)
+        if (book.isEmpty()) return false
+        val (outlined, notes) = BookOutline.apply(deck, book)
+        if (notes.isEmpty()) return false
+        Store.save(outlined)
+        return true
     }
 
     /** The text cut into pages: (header line, whole block). Text before the first page header gets "". */

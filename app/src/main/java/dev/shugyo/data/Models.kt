@@ -23,6 +23,10 @@ data class Objective(
     val terms: List<String>,
     val lesson: List<Beat> = emptyList(),
     val recap: String = "",
+    /** The book section it belongs to, like "13.2 Stage I: The Development of Lymphocyte Diversity" ("" if unknown). */
+    val section: String = "",
+    /** The answer the learning outcome asks for (the four stages listed, the MHC in two sentences…). */
+    val answer: String = "",
 )
 
 /** A flashcard for a fact from the reading (a question on the front, the answer on the back). */
@@ -130,6 +134,25 @@ data class Deck(
     fun figuresFor(o: Objective) = figures.filter { it.objective == o.id }
     fun questionsFor(o: Objective) = questions.filter { it.objective == o.id }
 
+    /** The book's numbering for an objective: "13.1 · 2" (its section, then its place there), or "" if unknown. */
+    fun outcomeLabel(o: Objective): String {
+        val num = o.section.substringBefore(' ').takeIf { Regex("\\d+\\.\\d+").matches(it) } ?: return ""
+        val n = objectives.filter { it.section == o.section }.indexOfFirst { it.id == o.id } + 1
+        return if (n > 0) "$num · $n" else num
+    }
+
+    /**
+     * Objectives grouped by book section, in the order they come: (section, indexes into [objectives]).
+     * One group with "" when the sections aren't known.
+     */
+    fun sectionGroups(): List<Pair<String, List<Int>>> {
+        val out = ArrayList<Pair<String, MutableList<Int>>>()
+        objectives.forEachIndexed { i, o ->
+            if (out.isEmpty() || out.last().first != o.section) out.add(o.section to mutableListOf(i)) else out.last().second.add(i)
+        }
+        return out
+    }
+
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("title", title).put("subject", subject).put("source", source)
         .put("created", created).put("overview", overview)
@@ -138,7 +161,7 @@ data class Deck(
         }))
         .put("objectives", JSONArray(objectives.map {
             JSONObject().put("id", it.id).put("text", it.text).put("simple", it.simple)
-                .put("explain", it.explain).put("terms", strings(it.terms)).put("recap", it.recap)
+                .put("explain", it.explain).put("terms", strings(it.terms)).put("recap", it.recap).put("section", it.section).put("answer", it.answer)
                 .put("lesson", JSONArray(it.lesson.map { b ->
                     JSONObject().put("title", b.title).put("text", b.text).put("terms", strings(b.terms)).put("figure", b.figure)
                 }))
@@ -183,6 +206,8 @@ data class Deck(
                     it.str("id"), it.str("text"), it.str("simple"), it.str("explain"), it.strList("terms"),
                     objects(it.optJSONArray("lesson")).map { b -> Beat(b.str("title"), b.str("text"), b.strList("terms"), b.str("figure")) },
                     it.str("recap"),
+                    it.str("section"),
+                    it.str("answer"),
                 )
             },
             terms = objects(o.optJSONArray("terms")).map {

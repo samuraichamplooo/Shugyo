@@ -601,7 +601,8 @@ fun ExamResultsScreen() {
                 val o = d?.objectives?.getOrNull(idx)
                 val f = right.toFloat() / total
                 InkCard(Modifier.fillMaxWidth(), onClick = { if (d != null && idx >= 0) Nav.go(Route.Player(d.id, idx)) }) {
-                    Text(o?.text ?: "Other", color = Paper, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    val label = if (d != null && o != null) d.outcomeLabel(o) else ""
+                    Text((if (label.isNotEmpty()) "$label  " else "") + (o?.text ?: "Other"), color = Paper, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(6.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Bar(f, if (f >= 0.8f) Good else if (f >= 0.6f) Gold else Bad, Modifier.weight(1f))
@@ -664,7 +665,13 @@ private fun ReviewCard(s: ExamSession, i: Int) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(if (ok) "✅" else if (picked.isEmpty()) "⬜" else "❌", fontSize = 15.sp)
             Spacer(Modifier.width(6.dp))
-            Text("Question ${i + 1}" + if (picked.isEmpty()) " · not answered" else "", color = Faint, fontSize = 12.sp)
+            val d = Store.deck(s.items[i].deckId)
+            val o = d?.objective(q.objective)
+            val label = if (d != null && o != null) d.outcomeLabel(o) else ""
+            Text(
+                "Question ${i + 1}" + (if (label.isNotEmpty()) " · outcome $label" else "") + if (picked.isEmpty()) " · not answered" else "",
+                color = Faint, fontSize = 12.sp,
+            )
             if (s.flagged[i] == true) Text("  🚩", fontSize = 12.sp)
         }
         Spacer(Modifier.height(8.dp))

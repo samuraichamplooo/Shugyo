@@ -1,5 +1,7 @@
 package dev.shugyo.ui
 
+import dev.shugyo.data.Trials
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -46,10 +49,21 @@ import dev.shugyo.data.Store
 fun LearnScreen(deckId: String) {
     val decks by Store.decks.collectAsState()
     Store.version.collectAsState().value
+    Trials.version.collectAsState().value
     val deck = decks.firstOrNull { it.id == deckId } ?: return
     val p = Store.progress(deck.id)
     val learned = deck.objectives.count { it.id in p.learned }
     val next = deck.objectives.indexOfFirst { it.id !in p.learned }
+    val groups = deck.sectionGroups()
+    val bySection = groups.any { it.first.isNotEmpty() }
+    val book = remember(deck.id) { dev.shugyo.build.BookText.info(deck.id) }
+
+    // Sets made before sections existed: sort them into the book's sections once the book is attached.
+    LaunchedEffect(deck.id) {
+        if (book.pages > 0 && deck.objectives.any { it.section.isBlank() }) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dev.shugyo.build.BookText.outline(deck.id) }
+        }
+    }
 
     Screen("Dojo Journey", subtitle = deck.title) {
         LazyColumn(
@@ -63,57 +77,35 @@ fun LearnScreen(deckId: String) {
                     Bar(if (deck.objectives.isEmpty()) 0f else learned.toFloat() / deck.objectives.size, LearnColor)
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "Each dojo is one learning objective. Its Sensei teaches it step by step, then challenges you. " +
-                            "Pass the challenge to earn the dojo's seal (+25 XP).",
+                        if (bySection) {
+                            "Follow the book section by section. Each dojo is one of the book's learning outcomes: its Sensei " +
+                                "teaches it, you answer the outcome yourself, then pass the challenge for its seal. " +
+                                "Each section ends with a Section Trial."
+                        } else {
+                            "Each dojo is one learning objective. Its Sensei teaches it step by step, then challenges you. " +
+                                "Pass the challenge to earn the dojo's seal (+25 XP)."
+                        },
                         color = Faint, fontSize = 13.sp,
                     )
+                    if (!bySection && book.pages == 0) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "📖 Attach the chapter's pages to this set (⋮ → Attach book pages) to arrange the journey by the book's sections.",
+                            color = Gold, fontSize = 13.sp,
+                        )
+                    }
                 }
                 Spacer(Modifier.height(12.dp))
             }
-            itemsIndexed(deck.objectives, key = { _, o -> o.id }) { i, o ->
-                val done = o.id in p.learned
-                val el = dev.shugyo.game.Creatures.dojoElement(o)
-                val sensei = remember(deck.id, o.id) { dev.shugyo.game.Creatures.sensei(deck, o) }
-                val left = i % 2 == 0
-                Column {
-                    // The trail between dojos.
-                    if (i > 0) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(18.dp),
-                            contentAlignment = Alignment.Center,
-                        ) { Text("· · ·", color = if (done) LearnColor else Line, fontSize = 14.sp) }
-                    }
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(if (i == next) CardHigh else Card)
-                            .clickable { Nav.go(Route.Player(deck.id, i)) }
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (left) DojoBadge(i, done, el)
-                        Column(
-                            Modifier
-                                .weight(1f)
-                                .padding(horizontal = 12.dp),
-                        ) {
-                            Text(
-                                "${el.emoji} ${el.label} Dojo · ${sensei.name}",
-                                color = el.main, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(o.text, color = Paper, maxLines = 3, overflow = TextOverflow.Ellipsis, fontSize = 15.sp)
-                            Text(
-                                (if (done) "Seal earned ✓ · " else if (i == next) "▶ Up next · " else "") +
-                                    "${maxOf(o.lesson.size, 1)} steps · ${deck.questionsFor(o).size} challenges",
-                                color = if (done) Good else Faint, fontSize = 12.sp,
-                            )
-                        }
-                        dev.shugyo.game.CreatureView(sensei, Modifier.size(64.dp), bob = i == next)
-                        if (!left) DojoBadge(i, done, el)
-                    }
+            for ((section, idxs) in groups) {
+                if (section.isNotEmpty()) {
+                    item(key = "h:$section") { SectionGate(deck, section, idxs, p) }
+                }
+                items(idxs, key = { deck.objectives[it].id }) { i ->
+                    DojoRow(deck, i, first = i == idxs.first(), next = next, done = deck.objectives[i].id in p.learned)
+                }
+                if (section.isNotEmpty()) {
+                    item(key = "t:$section") { TrialGate(deck, section, idxs.size) }
                 }
             }
         }
@@ -125,8 +117,9 @@ fun LearnScreen(deckId: String) {
                     .navigationBarsPadding()
                     .padding(16.dp),
             ) {
+                val label = deck.outcomeLabel(deck.objectives[next])
                 BigButton(
-                    if (learned == 0) "⛩ Enter the first dojo" else "⛩ Continue: dojo ${next + 1}",
+                    if (learned == 0) "⛩ Enter the first dojo" else "⛩ Continue: " + label.ifEmpty { "dojo ${next + 1}" },
                     { Nav.go(Route.Player(deck.id, next)) },
                     Modifier.fillMaxWidth(), color = LearnColor, textColor = Ink,
                 )
@@ -135,9 +128,111 @@ fun LearnScreen(deckId: String) {
     }
 }
 
+/** A book section's gate: its number and title, and how many of its seals you have. */
+@Composable
+private fun SectionGate(deck: dev.shugyo.data.Deck, section: String, idxs: List<Int>, p: dev.shugyo.data.Progress) {
+    val have = idxs.count { deck.objectives[it].id in p.learned }
+    Column(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("⛩", fontSize = 22.sp)
+            Spacer(Modifier.width(8.dp))
+            Text(section.substringBefore(' '), color = Gold, fontFamily = Mincho, fontWeight = FontWeight.Black, fontSize = 22.sp)
+            Spacer(Modifier.width(10.dp))
+            Text(section.substringAfter(' '), color = Paper, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Bar(if (idxs.isEmpty()) 0f else have.toFloat() / idxs.size, LearnColor, Modifier.weight(1f), height = 5.dp)
+            Spacer(Modifier.width(8.dp))
+            Text("$have/${idxs.size} seals", color = Faint, fontSize = 12.sp)
+        }
+    }
+}
+
+/** The Section Trial at the end of a section. */
+@Composable
+private fun TrialGate(deck: dev.shugyo.data.Deck, section: String, outcomes: Int) {
+    val best = Trials.best(deck.id, section)
+    val terms = deck.objectives.filter { it.section == section }.flatMap { deck.termsFor(it) }.distinctBy { it.id }.size
+    Spacer(Modifier.height(10.dp))
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (best?.cleared == true) GoodDeep else CardHigh)
+            .border(1.dp, (if (best?.cleared == true) Good else BattleColor).copy(alpha = 0.5f), RoundedCornerShape(18.dp))
+            .clickable { Nav.go(Route.Trial(deck.id, section)) }
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(if (best?.cleared == true) "🏅" else "⚔️", fontSize = 26.sp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text("${section.substringBefore(' ')} Section Trial", color = Paper, fontWeight = FontWeight.Bold)
+            Text("Recall all $terms key terms, then prove all $outcomes outcomes. Misses come back until you get them.", color = Faint, fontSize = 12.sp)
+            Text(
+                when {
+                    best == null -> "Not tried yet"
+                    best.cleared -> "Cleared · best ${best.percent}%"
+                    else -> "Best ${best.percent}% · clear at ${Trials.CLEAR}%"
+                },
+                color = if (best?.cleared == true) Good else Gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+    Spacer(Modifier.height(6.dp))
+}
+
+/** One dojo on the path: its number in the book, its Sensei, and whether its seal is earned. */
+@Composable
+private fun DojoRow(deck: dev.shugyo.data.Deck, i: Int, first: Boolean, next: Int, done: Boolean) {
+    val o = deck.objectives[i]
+    val el = dev.shugyo.game.Creatures.dojoElement(o)
+    val sensei = remember(deck.id, o.id) { dev.shugyo.game.Creatures.sensei(deck, o) }
+    val label = deck.outcomeLabel(o)
+    val left = i % 2 == 0
+    Column {
+        // The trail between dojos.
+        if (!first) {
+            Box(Modifier.fillMaxWidth().height(18.dp), contentAlignment = Alignment.Center) {
+                Text("· · ·", color = if (done) LearnColor else Line, fontSize = 14.sp)
+            }
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(if (i == next) CardHigh else Card)
+                .clickable { Nav.go(Route.Player(deck.id, i)) }
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (left) DojoBadge(i, done, el, label)
+            Column(
+                Modifier
+                    .weight(1f)
+                    .padding(horizontal = 12.dp),
+            ) {
+                Text(
+                    (if (label.isNotEmpty()) "Outcome $label · " else "") + "${el.emoji} ${sensei.name}",
+                    color = el.main, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                Text(o.text, color = Paper, maxLines = 3, overflow = TextOverflow.Ellipsis, fontSize = 15.sp)
+                Text(
+                    (if (done) "Seal earned ✓ · " else if (i == next) "▶ Up next · " else "") +
+                        (if (o.lesson.isEmpty()) "lesson coming (run the deep check)" else "${o.lesson.size} steps · ${deck.questionsFor(o).size} challenges"),
+                    color = if (done) Good else Faint, fontSize = 12.sp,
+                )
+            }
+            dev.shugyo.game.CreatureView(sensei, Modifier.size(64.dp), bob = i == next)
+            if (!left) DojoBadge(i, done, el, label)
+        }
+    }
+}
+
 /** A dojo's number, or its seal once earned. */
 @Composable
-private fun DojoBadge(i: Int, done: Boolean, el: dev.shugyo.game.Element) {
+private fun DojoBadge(i: Int, done: Boolean, el: dev.shugyo.game.Element, label: String = "") {
     Box(
         Modifier
             .size(46.dp)
@@ -146,7 +241,7 @@ private fun DojoBadge(i: Int, done: Boolean, el: dev.shugyo.game.Element) {
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            if (done) "修" else "${i + 1}",
+            if (done) "修" else label.substringAfter("· ", "").ifEmpty { "${i + 1}" },
             color = Paper, fontWeight = FontWeight.Bold, fontSize = if (done) 22.sp else 17.sp,
             fontFamily = if (done) Mincho else null,
         )

@@ -70,8 +70,8 @@ fun ReportScreen(deckId: String) {
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "Fully covered means a lesson of 4+ steps, ${DeepCheck.TARGET_CARDS}+ fact cards and " +
-                            "${DeepCheck.TARGET_QUESTIONS}+ questions with 3+ at each level.",
+                        "Fully covered means a lesson of 4+ steps, an answer to its learning outcome, ${DeepCheck.TARGET_CARDS}+ fact cards, " +
+                            "${DeepCheck.TARGET_QUESTIONS}+ questions with 3+ at each level, and every key term asked at least ${DeepCheck.TERM_QUESTIONS} times.",
                         color = Faint, fontSize = 12.sp,
                     )
                     Spacer(Modifier.height(6.dp))
@@ -119,7 +119,8 @@ fun ReportScreen(deckId: String) {
                     Row(verticalAlignment = Alignment.Top) {
                         Text(if (c.complete) "✅" else "⚠️", fontSize = 16.sp)
                         Spacer(Modifier.width(8.dp))
-                        Text("${i + 1}. ${o.text}", color = Paper, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        val label = deck.outcomeLabel(o)
+                        Text((if (label.isNotEmpty()) "$label  " else "${i + 1}. ") + o.text, color = Paper, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     }
                     Spacer(Modifier.height(8.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -127,7 +128,8 @@ fun ReportScreen(deckId: String) {
                         Pill("🃏 ${c.cards} cards", ok(c.cards >= DeepCheck.TARGET_CARDS))
                         Pill("✍️ ${c.questions} questions", ok(c.questions >= DeepCheck.TARGET_QUESTIONS))
                         Pill("L1 ${c.l1} · L2 ${c.l2} · L3 ${c.l3}", ok(c.l1 >= 3 && c.l2 >= 3 && c.l3 >= 3))
-                        Pill("🏷 ${c.terms} terms", Faint)
+                        Pill("🏷 ${c.termsTested}/${c.terms} terms tested", ok(c.termsTested >= c.terms))
+                        Pill(if (c.hasAnswer) "🎯 outcome answer" else "🎯 no outcome answer", ok(c.hasAnswer))
                         if (c.tables > 0) Pill("📊 ${c.tables}", Faint)
                     }
                     if (was != null && was != c) {

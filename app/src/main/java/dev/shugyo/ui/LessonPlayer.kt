@@ -67,6 +67,8 @@ private sealed interface Page {
     data object Intro : Page
     data class Step(val i: Int) : Page
     data object Words : Page
+    /** Answer the learning outcome yourself, then reveal the model answer. */
+    data object Answer : Page
     data class Check(val i: Int) : Page
     data object Done : Page
 }
@@ -101,6 +103,7 @@ fun LessonPlayer(deckId: String, index: Int) {
             add(Page.Intro)
             beats.indices.forEach { add(Page.Step(it)) }
             if (terms.isNotEmpty()) add(Page.Words)
+            if (o.answer.isNotBlank()) add(Page.Answer)
             questions.indices.forEach { add(Page.Check(it)) }
             add(Page.Done)
         }
@@ -175,7 +178,8 @@ fun LessonPlayer(deckId: String, index: Int) {
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 when (val pg = pages[shown.coerceIn(0, pages.size - 1)]) {
-                    Page.Intro -> Intro(o, sensei, beats.size, questions.size)
+                    Page.Intro -> Intro(o, deck.outcomeLabel(o), sensei, beats.size, questions.size)
+                    Page.Answer -> OutcomeAnswer(o, deck.outcomeLabel(o))
                     is Page.Step -> StepCard(deck, sensei, beats[pg.i], pg.i, beats.size) { explaining = beats[pg.i] }
                     Page.Words -> {
                         Text("Key words for this one", style = MaterialTheme.typography.titleLarge, color = Paper)
@@ -225,7 +229,27 @@ fun LessonPlayer(deckId: String, index: Int) {
                 },
                 Modifier.weight(1f), enabled = page > 0 || index > 0,
             )
+            val next = deck.objectives.getOrNull(index + 1)
+            val sectionEnds = o.section.isNotBlank() && next?.section != o.section
             when {
+                current == Page.Done && sectionEnds -> {
+                    if (next != null) {
+                        GhostButton(
+                            "Skip →", {
+                                finishObjective()
+                                Nav.replace(Route.Player(deck.id, index + 1))
+                            },
+                            Modifier.weight(1.4f),
+                        )
+                    }
+                    BigButton(
+                        "⚔️ ${o.section.substringBefore(' ')} Section Trial", {
+                            finishObjective()
+                            Nav.replace(Route.Trial(deck.id, o.section))
+                        },
+                        Modifier.weight(3f), color = BattleColor, textColor = Ink,
+                    )
+                }
                 current == Page.Done && index < deck.objectives.size - 1 -> BigButton(
                     "Next objective →", {
                         finishObjective()
@@ -276,7 +300,7 @@ fun LessonPlayer(deckId: String, index: Int) {
 }
 
 @Composable
-private fun Intro(o: Objective, sensei: Species, steps: Int, checks: Int) {
+private fun Intro(o: Objective, label: String, sensei: Species, steps: Int, checks: Int) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         CreatureView(sensei, Modifier.size(110.dp))
         Spacer(Modifier.width(10.dp))
@@ -287,7 +311,8 @@ private fun Intro(o: Objective, sensei: Species, steps: Int, checks: Int) {
         }
     }
     InkCard(Modifier.fillMaxWidth(), border = LearnColor.copy(alpha = 0.45f)) {
-        Text("TODAY'S OBJECTIVE", style = Label)
+        Text(if (label.isNotEmpty()) "LEARNING OUTCOME $label" else "TODAY'S OBJECTIVE", style = Label)
+        if (o.section.isNotBlank()) Text(o.section, color = Faint, fontSize = 12.sp)
         Spacer(Modifier.height(6.dp))
         Text(o.text, color = Paper, fontFamily = Mincho, fontWeight = FontWeight.Bold, fontSize = 21.sp, lineHeight = 29.sp)
     }
@@ -303,6 +328,31 @@ private fun Intro(o: Objective, sensei: Species, steps: Int, checks: Int) {
             ". Pass it to earn this dojo's seal.",
         color = Faint, fontSize = 14.sp,
     )
+}
+
+/** The learning outcome as a test question: try it in your head (or out loud), then reveal the model answer. */
+@Composable
+private fun OutcomeAnswer(o: Objective, label: String) {
+    var shown by remember(o.id) { mutableStateOf(false) }
+    Text("🎯 Answer the outcome", style = MaterialTheme.typography.titleLarge, color = Paper)
+    Text(
+        "This is what a test will ask. Answer it in your head or out loud first, then check yourself.",
+        color = Faint, fontSize = 14.sp,
+    )
+    InkCard(Modifier.fillMaxWidth(), border = LearnColor.copy(alpha = 0.45f)) {
+        if (label.isNotEmpty()) Text("LEARNING OUTCOME $label", style = Label)
+        Spacer(Modifier.height(6.dp))
+        Text(o.text, color = Paper, fontFamily = Mincho, fontWeight = FontWeight.Bold, fontSize = 20.sp, lineHeight = 28.sp)
+    }
+    if (shown) {
+        InkCard(Modifier.fillMaxWidth(), color = GoodDeep, border = Good.copy(alpha = 0.4f)) {
+            Text("✅ A full-marks answer", color = Good, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            RichText(o.answer, color = Paper, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, lineHeight = 27.sp))
+        }
+    } else {
+        BigButton("Reveal the answer", { shown = true }, Modifier.fillMaxWidth(), color = LearnColor, textColor = Ink)
+    }
 }
 
 @Composable

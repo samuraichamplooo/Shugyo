@@ -26,6 +26,8 @@ sealed interface Route {
     /** Taking the exam in progress ([dev.shugyo.data.Exam.current]). */
     data object Exam : Route
     data object ExamResults : Route
+    /** The Section Trial at the end of a book section in the Dojo Journey. */
+    data class Trial(val deckId: String, val section: String) : Route
 }
 
 object Nav {

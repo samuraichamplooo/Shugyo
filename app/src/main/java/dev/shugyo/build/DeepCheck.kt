@@ -44,24 +44,42 @@ object DeepCheck {
 
     // ---------------------------------------------------------------- coverage
 
+    /** Each key term should be asked about at least this many times (a recall question and an understanding one). */
+    const val TERM_QUESTIONS = 2
+
     data class Cov(
         val steps: Int, val cards: Int, val terms: Int, val questions: Int,
         val l1: Int, val l2: Int, val l3: Int, val tables: Int, val figures: Int,
+        /** Key terms asked about at least [TERM_QUESTIONS] times. */
+        val termsTested: Int = 0,
+        /** It has an answer to its learning outcome. */
+        val hasAnswer: Boolean = true,
     ) {
-        /** Meets the targets: a real lesson, enough cards, enough questions at every level. */
-        val complete get() = steps >= 4 && cards >= TARGET_CARDS && questions >= TARGET_QUESTIONS && l1 >= 3 && l2 >= 3 && l3 >= 3
+        /** Meets the targets: a real lesson, enough cards, enough questions at every level, every key term tested. */
+        val complete
+            get() = steps >= 4 && cards >= TARGET_CARDS && questions >= TARGET_QUESTIONS && l1 >= 3 && l2 >= 3 && l3 >= 3 &&
+                termsTested >= terms && hasAnswer
 
         fun json(): JSONObject = JSONObject()
             .put("steps", steps).put("cards", cards).put("terms", terms).put("questions", questions)
-            .put("l1", l1).put("l2", l2).put("l3", l3).put("tables", tables).put("figures", figures)
+            .put("l1", l1).put("l2", l2).put("l3", l3).put("tables", tables).put("figures", figures).put("termsTested", termsTested).put("hasAnswer", hasAnswer)
 
         companion object {
             fun from(j: JSONObject?): Cov? = j?.let {
                 Cov(
                     it.optInt("steps"), it.optInt("cards"), it.optInt("terms"), it.optInt("questions"),
                     it.optInt("l1"), it.optInt("l2"), it.optInt("l3"), it.optInt("tables"), it.optInt("figures"),
+                    it.optInt("termsTested", it.optInt("terms")),
+                    it.optBoolean("hasAnswer", true),
                 )
             }
+        }
+    }
+
+    /** How many questions in the set ask about each of an objective's key terms (linked to it, or naming it). */
+    fun termCounts(d: Deck, o: Objective): List<Pair<Term, Int>> = d.termsFor(o).map { t ->
+        t to d.questions.count { q ->
+            q.term == t.id || mentions(t, q.prompt) || mentions(t, rightText(q).joinToString(" "))
         }
     }
 
@@ -71,6 +89,8 @@ object DeepCheck {
             o.lesson.size, d.cardsFor(o).size, d.termsFor(o).size, qs.size,
             qs.count { it.level == 1 }, qs.count { it.level == 2 }, qs.count { it.level == 3 },
             d.tablesFor(o).size, d.figuresFor(o).size,
+            termCounts(d, o).count { it.second >= TERM_QUESTIONS },
+            o.answer.isNotBlank(),
         )
     }
 
@@ -131,6 +151,12 @@ object DeepCheck {
 
         onUpdate("Tidying the set: repeats and links…", 0.01f)
         var deck = tidy(start, log)
+        if (usedBook) {
+            // Objectives follow the book's sections, and outcomes the set lacks become objectives to fill.
+            val (outlined, notes) = BookOutline.apply(deck, book)
+            deck = outlined
+            log.repairs.addAll(notes)
+        }
         val passages = Passages(if (usedBook) book else Builder.deckText(start), deck)
         val order = deck.objectives.map { it.id }
         val sections = if (usedBook) sections(book) else emptyList()
@@ -150,7 +176,10 @@ object DeepCheck {
             val r = range(batch)
             val topUp = mode == Mode.TOPUP
             onUpdate(if (topUp) "Topping up objective $r…" else "Filling gaps from $where: objective $r of ${order.size}…", at())
-            val limits = if (topUp) coverage(deck).filterKeys { it in batch }.mapValues { need(it.value) } else null
+            val limits = if (topUp) {
+                val cov = coverage(deck)
+                batch.mapNotNull { id -> deck.objective(id)?.let { o -> cov[id]?.let { c -> id to need(deck, o, c) } } }.toMap()
+            } else null
             val got = fill(deck, batch, passages, topUp, used, cancelled, { onUpdate(it, at()) }) { c ->
                 onUpdate("Writing for objective $r… (${c / 1000}k characters)", at())
             }
@@ -306,13 +335,14 @@ object DeepCheck {
     }
 
     /** What an objective still lacks (as counts), used to aim a top-up and to cap it. */
-    private class Need(val lesson: Boolean, val cards: Int, val questions: Int, val levels: IntArray)
+    private class Need(val lesson: Boolean, val cards: Int, val questions: Int, val levels: IntArray, val termQuestions: Int)
 
-    private fun need(c: Cov) = Need(
+    private fun need(d: Deck, o: Objective, c: Cov) = Need(
         c.steps < 4,
         (TARGET_CARDS - c.cards).coerceAtLeast(0),
         (TARGET_QUESTIONS - c.questions).coerceAtLeast(0),
         intArrayOf((3 - c.l1).coerceAtLeast(0), (3 - c.l2).coerceAtLeast(0), (3 - c.l3).coerceAtLeast(0)),
+        termCounts(d, o).sumOf { (TERM_QUESTIONS - it.second).coerceAtLeast(0) },
     )
 
     /** Ids of every question, card and term, as the fact-check names them. */
@@ -320,13 +350,21 @@ object DeepCheck {
         d.questions.map { "q:${it.id}" }.toSet() + d.cards.map { "c:${it.id}" } + d.terms.map { "t:${it.id}" }
 
     /** What an objective still lacks, for the AI to aim at. */
-    private fun needs(c: Cov): String {
+    private fun needs(d: Deck, o: Objective, c: Cov): String {
         val parts = ArrayList<String>()
+        val untested = termCounts(d, o).filter { it.second < TERM_QUESTIONS }
+        if (untested.isNotEmpty()) {
+            parts.add(
+                "questions about these key terms (each needs $TERM_QUESTIONS: one recall, one on how it works or why it matters): " +
+                    untested.joinToString(", ") { "${it.first.term} (has ${it.second})" }
+            )
+        }
         if (c.steps < 4) parts.add("a complete lesson (it has ${c.steps} steps)")
+        if (!c.hasAnswer) parts.add("an outcome_answer")
         if (c.cards < TARGET_CARDS) parts.add("${TARGET_CARDS - c.cards} more fact cards")
         if (c.questions < TARGET_QUESTIONS) parts.add("${TARGET_QUESTIONS - c.questions} more questions in total")
         listOf(1 to c.l1, 2 to c.l2, 3 to c.l3).forEach { (lvl, n) -> if (n < 3) parts.add("${3 - n} more level-$lvl questions") }
-        if (c.cards >= TARGET_CARDS && c.questions >= TARGET_QUESTIONS && c.l1 >= 3 && c.l2 >= 3 && c.l3 >= 3) {
+        if (c.cards >= TARGET_CARDS && c.questions >= TARGET_QUESTIONS && c.l1 >= 3 && c.l2 >= 3 && c.l3 >= 3 && untested.isEmpty()) {
             parts.add("no new cards or questions (it has plenty: return [] for both)")
         }
         return if (parts.isEmpty()) "nothing required; add only what the passages still teach that the set lacks" else parts.joinToString("; ")
@@ -348,7 +386,7 @@ object DeepCheck {
         return out.filter { it.isNotBlank() }
     }
 
-    private val patternCache = HashMap<String, List<Regex>>()
+    private val patternCache = java.util.concurrent.ConcurrentHashMap<String, List<Regex>>()
 
     private fun patterns(t: Term): List<Regex> = patternCache.getOrPut(t.id + "|" + t.term) {
         termNames(t).mapNotNull { name ->
@@ -515,12 +553,13 @@ object DeepCheck {
         for (oid in batch) {
             val o = d.objective(oid) ?: continue
             sb.append("\n=== OBJECTIVE ").append(o.id).append(": ").append(o.text).append('\n')
-            cov[o.id]?.let { sb.append("NEEDS AT LEAST: ").append(needs(it)).append('\n') }
+            cov[o.id]?.let { sb.append("NEEDS AT LEAST: ").append(needs(d, o, it)).append('\n') }
             if (o.lesson.isEmpty()) sb.append("Current lesson: none yet\n") else {
                 sb.append("Current lesson:\n")
                 o.lesson.forEachIndexed { i, b -> sb.append(i + 1).append(". ").append(b.title).append(": ").append(b.text).append('\n') }
             }
             if (o.recap.isNotBlank()) sb.append("Recap: ").append(o.recap).append('\n')
+            sb.append("Outcome answer: ").append(o.answer.ifBlank { "none yet" }).append('\n')
             val cards = d.cardsFor(o)
             sb.append("Fact cards (").append(cards.size).append("):\n")
             cards.forEach { sb.append("- ").append(it.front).append(" → ").append(it.back).append('\n') }
@@ -614,12 +653,14 @@ object DeepCheck {
             }
             val limit = limits?.get(oid)
             var cardRoom = if (limit == null) Int.MAX_VALUE else limit.cards + 2
-            var questionRoom = if (limit == null) Int.MAX_VALUE else limit.questions + 1
+            var questionRoom = if (limit == null) Int.MAX_VALUE else limit.questions + limit.termQuestions + 1
             val levelRoom = limit?.levels?.copyOf()
+            val answer = a.str("outcome_answer").trim()
             objectives[oid] = o.copy(
                 lesson = lesson,
                 recap = a.str("recap").trim().ifEmpty { o.recap },
                 terms = (o.terms + newTerms).distinct(),
+                answer = if (mode == Mode.SWEEP || answer.isEmpty()) o.answer else answer,
             )
 
             val have = cards.filter { it.objective == oid }.map { words(it.front) }.toMutableList()
@@ -718,6 +759,15 @@ object DeepCheck {
         }
         for (oid in batch) {
             val o = d.objective(oid) ?: continue
+            if (o.answer.isNotBlank()) {
+                out.add(
+                    flagged(
+                        JSONObject().put("id", "a:$oid").put("kind", "outcome answer").put("objective", oid)
+                            .put("outcome", o.text).put("text", o.answer),
+                        unknownNumbers(o.answer, bookPlain).map { "number not in the book: $it" },
+                    )
+                )
+            }
             o.lesson.forEachIndexed { i, b ->
                 val flags = unknownNumbers(b.text, bookPlain).map { "number not in the book: $it" }
                 out.add(flagged(JSONObject().put("id", "s:$oid:$i").put("kind", "step").put("objective", oid).put("title", b.title).put("text", b.text), flags))
@@ -772,6 +822,7 @@ object DeepCheck {
         val figures = LinkedHashMap<String, Figure>().apply { d.figures.forEach { put(it.id, it) } }
         val lessons = HashMap<String, MutableList<Beat?>>()
         d.objectives.forEach { lessons[it.id] = it.lesson.toMutableList() }
+        val answers = HashMap<String, String>()
 
         for (p in problems) {
             val id = p.str("id")
@@ -835,6 +886,14 @@ object DeepCheck {
                         log.fixed.add("Key term: ${t.term}" to why)
                     }
                 }
+                "a" -> {
+                    val o = d.objective(ref) ?: continue
+                    val text = fixed?.str("text")?.trim().orEmpty()
+                    if (!drop && text.isNotEmpty()) {
+                        answers[ref] = text
+                        log.fixed.add("Outcome answer: ${o.text.take(100)}" to why)
+                    }
+                }
                 "s" -> {
                     val oid = ref.substringBeforeLast(':')
                     val i = ref.substringAfterLast(':').toIntOrNull() ?: continue
@@ -872,6 +931,7 @@ object DeepCheck {
         return d.copy(
             objectives = d.objectives.map { o ->
                 o.copy(
+                    answer = answers[o.id] ?: o.answer,
                     terms = o.terms.filter { it in termIds },
                     lesson = (lessons[o.id] ?: o.lesson).filterNotNull().map { b ->
                         b.copy(terms = b.terms.filter { it in termIds }, figure = b.figure.takeIf { it in figIds }.orEmpty())
