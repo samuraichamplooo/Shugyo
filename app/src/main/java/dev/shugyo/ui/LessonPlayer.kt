@@ -1,6 +1,14 @@
 package dev.shugyo.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -128,23 +136,33 @@ fun LessonPlayer(deckId: String, index: Int) {
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             pages.indices.forEach { i ->
+                val c by androidx.compose.animation.animateColorAsState(
+                    if (i <= page) LearnColor else CardHigh, tween(250), label = "segment",
+                )
                 Box(
                     Modifier
                         .weight(1f)
                         .height(5.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(if (i <= page) LearnColor else CardHigh),
+                        .background(c),
                 )
             }
+        }
+        // Decode the lesson's pictures up front, so a page never jumps when its picture arrives.
+        LaunchedEffect(o.id) {
+            preloadImages(beats.mapNotNull { b -> deck.figure(b.figure)?.let { Store.figureFile(deck.id, it) } })
         }
         AnimatedContent(
             targetState = page,
             transitionSpec = {
-                if (targetState > initialState) {
-                    slideInHorizontally { it / 3 } togetherWith slideOutHorizontally { -it / 3 }
-                } else {
-                    slideInHorizontally { -it / 3 } togetherWith slideOutHorizontally { it / 3 }
-                }
+                // The old page fades out quickly, then the new one slides a little and fades in:
+                // the two pages never sit on top of each other.
+                val dir = if (targetState > initialState) 1 else -1
+                val enter = slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { dir * it / 8 } +
+                    fadeIn(tween(210, delayMillis = 90, easing = LinearOutSlowInEasing))
+                val exit = slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { -dir * it / 8 } +
+                    fadeOut(tween(90, easing = FastOutLinearInEasing))
+                (enter togetherWith exit).using(SizeTransform(clip = false))
             },
             modifier = Modifier.weight(1f),
             label = "lesson",

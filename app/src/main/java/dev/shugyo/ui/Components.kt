@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -283,11 +284,20 @@ fun LocalImage(
     }
     val b = bmp
     if (b == null) {
-        Box(modifier.background(CardHigh), contentAlignment = Alignment.Center) {
+        Box(modifier.heightIn(min = 180.dp).background(CardHigh), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(Modifier.size(22.dp), color = Faint, strokeWidth = 2.dp)
         }
     } else {
         Image(b.asImageBitmap(), contentDescription = null, modifier = modifier, contentScale = contentScale)
+    }
+}
+
+/** Decodes pictures into the cache ahead of time (off the main thread), so they show instantly later. */
+suspend fun preloadImages(files: List<File>, maxSide: Int = 1600) = withContext(Dispatchers.IO) {
+    for (f in files) {
+        val key = f.absolutePath + "@" + maxSide
+        if (bitmapCache.get(key) != null || !f.exists()) continue
+        runCatching { Images.decodeFile(f, maxSide) }.getOrNull()?.let { bitmapCache.put(key, it) }
     }
 }
 

@@ -148,7 +148,10 @@ fun Root(activity: Activity) {
     ) {
         AnimatedContent(
             targetState = Nav.current,
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            transitionSpec = {
+                androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220, delayMillis = 90)) togetherWith
+                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90))
+            },
             label = "screens",
         ) { route ->
             when (route) {
