@@ -105,9 +105,11 @@ fun TrialScreen(deckId: String, section: String) {
     var saved by remember(section) { mutableStateOf(false) }
     val best = remember(section, saved) { Trials.best(deck.id, section) }
 
-    val style = Prefs.settings.collectAsState().value.trialStyle
+    val settings = Prefs.settings.collectAsState().value
+    val style = settings.trialStyle
+    val length = settings.trialLength.coerceIn(0, Trials.FULL)
     fun start() {
-        val plan = Trials.plan(deck, section, style)
+        val plan = Trials.plan(deck, section, style, length, p)
         queue.clear()
         queue.addAll(plan.recalls.map { TrialItem.Recall(it) })
         queue.addAll(plan.questions.map { TrialItem.Ask(it) })
@@ -148,8 +150,8 @@ fun TrialScreen(deckId: String, section: String) {
     val score = if (unique == 0) 0 else firstTry.values.count { it } * 100 / unique
     if (done && !saved) {
         saved = true
-        Trials.save(deck.id, section, score)
-        Stats.award(firstTry.values.count { it } * 4 + if (score >= Trials.CLEAR) 60 else 0)
+        Trials.save(deck.id, section, score, length)
+        Stats.award(firstTry.values.count { it } * 4 + if (score >= Trials.CLEAR && length == Trials.FULL) 60 else 0)
     }
     val hp by animateFloatAsState(if (unique == 0) 1f else 1f - mastered.size.toFloat() / unique, tween(500), label = "hp")
 
@@ -177,10 +179,10 @@ fun TrialScreen(deckId: String, section: String) {
 
         when {
             !started -> {
-                val preview = remember(section, style) { Trials.plan(deck, section, style) }
-                TrialIntro(deck.objectives.count { it.section == section }, preview, style, best, Modifier.weight(1f)) { start() }
+                val previews = remember(section, style) { Trials.lengths.indices.map { Trials.plan(deck, section, style, it, p) } }
+                TrialIntro(deck.objectives.count { it.section == section }, previews, length, style, best, Modifier.weight(1f)) { start() }
             }
-            done -> TrialDone(score, firstTry, queue.distinctBy { it.key }, best, Modifier.weight(1f), onAgain = { start() }) { Nav.back() }
+            done -> TrialDone(score, length, firstTry, queue.distinctBy { it.key }, best, Modifier.weight(1f), onAgain = { start() }) { Nav.back() }
             else -> {
                 AnimatedContent(
                     targetState = at,
@@ -220,7 +222,9 @@ fun TrialScreen(deckId: String, section: String) {
 }
 
 @Composable
-private fun TrialIntro(objectives: Int, plan: Trials.Plan, style: Int, best: Trials.Best?, modifier: Modifier, onStart: () -> Unit) {
+private fun TrialIntro(objectives: Int, previews: List<Trials.Plan>, length: Int, style: Int, best: Trials.Best?, modifier: Modifier, onStart: () -> Unit) {
+    val plan = previews[length]
+    val allTerms = previews[Trials.FULL].recalls.size
     Column(
         modifier
             .fillMaxWidth()
@@ -229,10 +233,17 @@ private fun TrialIntro(objectives: Int, plan: Trials.Plan, style: Int, best: Tri
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         InkCard(Modifier.fillMaxWidth(), border = BattleColor.copy(alpha = 0.45f)) {
-            Text("Prove you know this whole section", color = Paper, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text(
+                when (length) {
+                    Trials.QUICK -> "Check your learning outcomes"
+                    Trials.HALF -> "A solid review of this section"
+                    else -> "Prove you know this whole section"
+                },
+                color = Paper, fontWeight = FontWeight.Bold, fontSize = 18.sp,
+            )
             Spacer(Modifier.height(8.dp))
             Text(
-                "⚔️ Part 1 · Key terms: all ${plan.recalls.size}. " + when (style) {
+                (if (length == Trials.FULL) "⚔️ Part 1 · Key terms: all ${plan.recalls.size}. " else "⚔️ Part 1 · Key terms: ${plan.recalls.size} of $allTerms, weakest first. ") + when (style) {
                     Trials.TYPE_ALL -> "You type every term from its definition (small typos are fine; tap Hint if you're stuck)."
                     Trials.CHOICE -> "Pick the term for a definition, or the definition for a term."
                     else -> "A mix: pick the term, pick its meaning, true or false, and type some with a letter hint."
@@ -240,37 +251,54 @@ private fun TrialIntro(objectives: Int, plan: Trials.Plan, style: Int, best: Tri
                 color = Soft, fontSize = 14.sp,
             )
             Spacer(Modifier.height(6.dp))
-            Text("⚔️ Part 2 · Concept check: ${plan.questions.size} questions covering all $objectives objectives and every key term, from recall to scenarios.", color = Soft, fontSize = 14.sp)
+            Text(
+                "⚔️ Part 2 · Concept check: ${plan.questions.size} questions " + when (length) {
+                    Trials.QUICK -> "— one for each of the $objectives learning outcomes, ones you've missed before first."
+                    Trials.HALF -> "— two for each of the $objectives learning outcomes (understanding and applying), ones you've missed before first."
+                    else -> "covering all $objectives learning outcomes and every key term, from recall to scenarios."
+                },
+                color = Soft, fontSize = 14.sp,
+            )
             Spacer(Modifier.height(6.dp))
             Text(
                 "Anything you miss comes back at the end until you get it right" +
                     (if (style == Trials.CHOICE) "" else ", and a missed term comes back as one you type") +
-                    ". Score ${Trials.CLEAR}%+ on the first try to earn the section's seal.",
+                    ". " + if (length == Trials.FULL) "Score ${Trials.CLEAR}%+ on the first try to earn the section's seal." else "This shows your score; the seal comes from the Full trial.",
                 color = Faint, fontSize = 13.sp,
             )
             best?.let {
                 Spacer(Modifier.height(8.dp))
-                Text(if (it.cleared) "🏅 Cleared · best ${it.percent}%" else "Best so far: ${it.percent}%", color = if (it.cleared) Good else Gold, fontSize = 13.sp)
+                if (it.percent >= 0) Text(if (it.cleared) "🏅 Cleared · best ${it.percent}%" else "Best Full trial: ${it.percent}%", color = if (it.cleared) Good else Gold, fontSize = 13.sp)
+                if (it.check >= 0) Text("Last ${Trials.lengths[it.checkLength.coerceIn(0, Trials.FULL)]} check: ${it.check}%", color = Faint, fontSize = 13.sp)
             }
+        }
+        Text("Length", color = Faint, fontSize = 13.sp)
+        Chips(Trials.lengths.mapIndexed { n, l -> "$l · ${previews[n].recalls.size + previews[n].questions.size}" }, length, BattleColor) { n ->
+            Prefs.update { it.copy(trialLength = n) }
         }
         Text("Key-term style", color = Faint, fontSize = 13.sp)
-        androidx.compose.foundation.layout.FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Trials.styles.forEachIndexed { n, label ->
-                val on = n == style
-                Box(
-                    Modifier
-                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
-                        .background(if (on) CardsColor else CardHigh)
-                        .clickable { Prefs.update { it.copy(trialStyle = n) } }
-                        .padding(horizontal = 14.dp, vertical = 9.dp),
-                ) { Text(label, color = if (on) Ink else Paper, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
-            }
-        }
+        Chips(Trials.styles, style, CardsColor) { n -> Prefs.update { it.copy(trialStyle = n) } }
         BigButton("⚔️ Begin the trial", onStart, Modifier.fillMaxWidth(), color = BattleColor, textColor = Ink, enabled = plan.recalls.isNotEmpty() || plan.questions.isNotEmpty())
         if (plan.recalls.isEmpty() && plan.questions.isEmpty()) {
             Text("This section has no key terms or questions yet. Run the deep check on the set first.", color = Faint, fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+private fun Chips(labels: List<String>, selected: Int, color: androidx.compose.ui.graphics.Color, onPick: (Int) -> Unit) {
+    androidx.compose.foundation.layout.FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        labels.forEachIndexed { n, label ->
+            val on = n == selected
+            Box(
+                Modifier
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
+                    .background(if (on) color else CardHigh)
+                    .clickable { onPick(n) }
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+            ) { Text(label, color = if (on) Ink else Paper, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
         }
     }
 }
@@ -388,6 +416,7 @@ private fun AskCard(q: Question, onAnswer: (Boolean) -> Unit, onNext: () -> Unit
 @Composable
 private fun TrialDone(
     score: Int,
+    length: Int,
     firstTry: Map<String, Boolean>,
     items: List<TrialItem>,
     best: Trials.Best?,
@@ -395,7 +424,10 @@ private fun TrialDone(
     onAgain: () -> Unit,
     onLeave: () -> Unit,
 ) {
-    val cleared = score >= Trials.CLEAR
+    val full = length == Trials.FULL
+    val passed = score >= Trials.CLEAR
+    val cleared = full && passed
+    val name = Trials.lengths[length.coerceIn(0, Trials.FULL)]
     val missed = items.filter { firstTry[it.key] == false }
     Column(
         modifier
@@ -405,14 +437,26 @@ private fun TrialDone(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         InkCard(Modifier.fillMaxWidth(), border = (if (cleared) Good else Gold).copy(alpha = 0.5f)) {
-            Text(if (cleared) "🏅 Section cleared!" else "Gate passed. The seal needs ${Trials.CLEAR}%.", color = if (cleared) Good else Paper, fontWeight = FontWeight.Bold, fontSize = 19.sp)
+            Text(
+                when {
+                    cleared -> "🏅 Section cleared!"
+                    full -> "Gate passed. The seal needs ${Trials.CLEAR}%."
+                    passed -> "✅ $name check passed"
+                    else -> "$name check done. Aim for ${Trials.CLEAR}%+."
+                },
+                color = if (passed) Good else Paper, fontWeight = FontWeight.Bold, fontSize = 19.sp,
+            )
             Row(verticalAlignment = Alignment.Bottom) {
                 Text("$score%", color = Paper, fontWeight = FontWeight.Black, fontSize = 42.sp)
                 Spacer(Modifier.width(8.dp))
                 Text("right on the first try", color = Faint, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp))
             }
-            Text("You got every one right in the end. That's the whole section.", color = Soft, fontSize = 14.sp)
-            best?.let { if (it.percent > score) Text("Your best: ${it.percent}%", color = Faint, fontSize = 13.sp) }
+            Text(
+                if (full) "You got every one right in the end. That's the whole section."
+                else "You got every one right in the end. The seal comes from the Full trial (every key term and question).",
+                color = Soft, fontSize = 14.sp,
+            )
+            if (full) best?.let { if (it.percent > score) Text("Your best: ${it.percent}%", color = Faint, fontSize = 13.sp) }
         }
         if (missed.isNotEmpty()) {
             SectionLabel("Took more than one try (${missed.size})")

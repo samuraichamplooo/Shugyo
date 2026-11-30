@@ -15,7 +15,8 @@ import kotlin.random.Random
 object Trials {
     const val CLEAR = 80
 
-    data class Best(val percent: Int, val cleared: Boolean, val time: Long)
+    /** [percent] is the best Full trial (-1 if none yet); [check] the last Quick or Half check (-1 if none). */
+    data class Best(val percent: Int, val cleared: Boolean, val time: Long, val check: Int = -1, val checkLength: Int = FULL)
 
     /** How a key term is asked: pick the term, pick its meaning, true or false, or type it. */
     enum class Format { PICK_TERM, PICK_MEANING, TRUE_FALSE, TYPE }
@@ -25,6 +26,12 @@ object Trials {
     const val CHOICE = 1
     const val TYPE_ALL = 2
     val styles = listOf("Mixed (recommended)", "Multiple choice", "Type everything")
+
+    /** Trial lengths (saved in settings). Only the Full trial earns the section's seal. */
+    const val QUICK = 0
+    const val HALF = 1
+    const val FULL = 2
+    val lengths = listOf("Quick", "Half", "Full")
 
     /**
      * One key-term round. [choices] and [answer] for the pick formats; for true/false, [shown] is the term
@@ -53,14 +60,21 @@ object Trials {
     }
 
     fun best(deckId: String, section: String): Best? =
-        all().optJSONObject(deckId)?.optJSONObject(section)?.let { Best(it.optInt("best"), it.optBoolean("cleared"), it.optLong("time")) }
+        all().optJSONObject(deckId)?.optJSONObject(section)?.let {
+            Best(it.optInt("best", -1), it.optBoolean("cleared"), it.optLong("time"), it.optInt("check", -1), it.optInt("checkLength", FULL))
+        }
 
-    fun save(deckId: String, section: String, percent: Int) {
+    fun save(deckId: String, section: String, percent: Int, length: Int = FULL) {
         val root = all()
         val d = root.optJSONObject(deckId) ?: JSONObject().also { root.put(deckId, it) }
-        val old = d.optJSONObject(section)
-        val best = maxOf(percent, old?.optInt("best") ?: 0)
-        d.put(section, JSONObject().put("best", best).put("cleared", best >= CLEAR).put("time", System.currentTimeMillis()))
+        val rec = d.optJSONObject(section) ?: JSONObject()
+        if (length == FULL) {
+            val best = maxOf(percent, rec.optInt("best", 0))
+            rec.put("best", best).put("cleared", best >= CLEAR)
+        } else {
+            rec.put("check", percent).put("checkLength", length)
+        }
+        d.put(section, rec.put("time", System.currentTimeMillis()))
         try {
             file.writeText(root.toString())
         } catch (e: Exception) {
@@ -69,18 +83,37 @@ object Trials {
         _version.value++
     }
 
-    /** The section's key terms (in the [style]'s formats), and questions covering every objective (levels 1–3) and every key term. */
-    fun plan(d: Deck, section: String, style: Int = MIXED, rnd: Random = Random): Plan {
+    /**
+     * The trial for a section.
+     * Full: every key term, three questions per learning outcome (levels 1–3), and a question for every key term.
+     * Half: half the key terms and two questions per outcome (levels 2–3). Quick: 3 key terms and one question
+     * per outcome (level 2+). The shorter ones take your weakest first: low flashcard boxes, questions you've missed.
+     */
+    fun plan(d: Deck, section: String, style: Int = MIXED, length: Int = FULL, p: Progress? = null, rnd: Random = Random): Plan {
         val objs = d.objectives.filter { it.section == section }
-        val terms = objs.flatMap { d.termsFor(it) }.distinctBy { it.id }
+        val allTerms = objs.flatMap { d.termsFor(it) }.distinctBy { it.id }
+        fun termStrength(t: Term) = p?.cards?.get("t:${t.id}")?.let { it.box * 3 - it.lapses } ?: 0
+        fun qStrength(q: Question) = (p?.qRight?.get(q.id) ?: 0) - 2 * (p?.qWrong?.get(q.id) ?: 0)
+        val terms = when (length) {
+            FULL -> allTerms
+            HALF -> allTerms.shuffled(rnd).sortedBy { termStrength(it) }.take((allTerms.size + 1) / 2)
+            else -> allTerms.shuffled(rnd).sortedBy { termStrength(it) }.take(3)
+        }
         val qs = ArrayList<Question>()
         for (o in objs) {
-            val pool = d.questionsFor(o).filter { it.type != QType.TF }.ifEmpty { d.questionsFor(o) }.shuffled(rnd)
-            val picked = (1..3).mapNotNull { l -> pool.firstOrNull { it.level == l } }.toMutableList()
-            picked.addAll(pool.filter { it !in picked }.take((3 - picked.size).coerceAtLeast(0)))
-            qs.addAll(picked)
+            val raw = d.questionsFor(o).filter { it.type != QType.TF }.ifEmpty { d.questionsFor(o) }.shuffled(rnd)
+            val pool = if (length == FULL) raw else raw.sortedBy { qStrength(it) }
+            val (levels, count) = when (length) {
+                FULL -> listOf(1, 2, 3) to 3
+                HALF -> listOf(2, 3) to 2
+                else -> listOf(if (rnd.nextBoolean()) 2 else 3) to 1
+            }
+            val picked = levels.mapNotNull { l -> pool.firstOrNull { it.level == l } }.toMutableList()
+            if (length == QUICK && picked.isEmpty()) pool.firstOrNull { it.level >= 2 }?.let { picked.add(it) }
+            picked.addAll(pool.filter { it !in picked }.take((count - picked.size).coerceAtLeast(0)))
+            qs.addAll(picked.take(count))
         }
-        for (t in terms) {
+        if (length == FULL) for (t in terms) {
             if (qs.any { it.term == t.id }) continue
             d.questions.filter { it.term == t.id && it !in qs }.shuffled(rnd).firstOrNull()?.let { qs.add(it) }
         }

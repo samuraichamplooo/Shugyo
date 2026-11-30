@@ -169,12 +169,13 @@ private fun TrialGate(deck: dev.shugyo.data.Deck, section: String, outcomes: Int
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text("${section.substringBefore(' ')} Section Trial", color = Paper, fontWeight = FontWeight.Bold)
-            Text("Recall all $terms key terms, then prove all $outcomes outcomes. Misses come back until you get them.", color = Faint, fontSize = 12.sp)
+            Text("Recall all $terms key terms, then prove all $outcomes outcomes, or take a Quick or Half check. Misses come back until you get them.", color = Faint, fontSize = 12.sp)
             Text(
                 when {
                     best == null -> "Not tried yet"
                     best.cleared -> "Cleared · best ${best.percent}%"
-                    else -> "Best ${best.percent}% · clear at ${Trials.CLEAR}%"
+                    best.percent >= 0 -> "Best ${best.percent}% · clear at ${Trials.CLEAR}%"
+                    else -> "${Trials.lengths[best.checkLength.coerceIn(0, Trials.FULL)]} check ${best.check}% · the seal needs the Full trial"
                 },
                 color = if (best?.cleared == true) Good else Gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
             )

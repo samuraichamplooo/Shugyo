@@ -23,6 +23,7 @@ data class Settings(
     val partner: Int = -1,                   // which starter you picked (-1: not yet)
     val partnerName: String = "",            // a nickname for your partner, if you gave one
     val trialStyle: Int = 0,                 // Section Trial key terms: 0 mixed, 1 multiple choice only, 2 type everything
+    val trialLength: Int = 2,                // Section Trial length: 0 quick, 1 half, 2 full
     // Progress across every study set.
     val xp: Int = 0,
     val streak: Int = 0,
@@ -59,6 +60,7 @@ object Prefs {
             desktopHosts = sp.getString("desktopHosts", d.desktopHosts) ?: "",
             readPopups = sp.getBoolean("readPopups", d.readPopups),
             trialStyle = sp.getInt("trialStyle", d.trialStyle),
+            trialLength = sp.getInt("trialLength", d.trialLength),
             partner = sp.getInt("partner", d.partner),
             partnerName = sp.getString("partnerName", d.partnerName) ?: "",
             xp = sp.getInt("xp", d.xp),
@@ -90,6 +92,7 @@ object Prefs {
             .putString("desktopHosts", s.desktopHosts)
             .putBoolean("readPopups", s.readPopups)
             .putInt("trialStyle", s.trialStyle)
+            .putInt("trialLength", s.trialLength)
             .putInt("partner", s.partner)
             .putString("partnerName", s.partnerName)
             .putInt("xp", s.xp)
