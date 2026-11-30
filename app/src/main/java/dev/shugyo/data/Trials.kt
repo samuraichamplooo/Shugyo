@@ -17,7 +17,29 @@ object Trials {
 
     data class Best(val percent: Int, val cleared: Boolean, val time: Long)
 
-    data class Plan(val terms: List<Term>, val questions: List<Question>)
+    /** How a key term is asked: pick the term, pick its meaning, true or false, or type it. */
+    enum class Format { PICK_TERM, PICK_MEANING, TRUE_FALSE, TYPE }
+
+    /** Trial styles for key terms (saved in settings). */
+    const val MIXED = 0
+    const val CHOICE = 1
+    const val TYPE_ALL = 2
+    val styles = listOf("Mixed (recommended)", "Multiple choice", "Type everything")
+
+    /**
+     * One key-term round. [choices] and [answer] for the pick formats; for true/false, [shown] is the term
+     * the definition is paired with (the right one or a look-alike) and [answer] is 0 for True, 1 for False.
+     */
+    data class Recall(
+        val term: Term,
+        val format: Format,
+        val choices: List<String> = emptyList(),
+        val answer: Int = -1,
+        val shown: Term? = null,
+        val hint: Boolean = false,
+    )
+
+    data class Plan(val recalls: List<Recall>, val questions: List<Question>)
 
     private val _version = MutableStateFlow(0)
     val version: StateFlow<Int> = _version
@@ -47,8 +69,8 @@ object Trials {
         _version.value++
     }
 
-    /** The section's key terms, and questions covering every objective (levels 1–3) and every key term. */
-    fun plan(d: Deck, section: String, rnd: Random = Random): Plan {
+    /** The section's key terms (in the [style]'s formats), and questions covering every objective (levels 1–3) and every key term. */
+    fun plan(d: Deck, section: String, style: Int = MIXED, rnd: Random = Random): Plan {
         val objs = d.objectives.filter { it.section == section }
         val terms = objs.flatMap { d.termsFor(it) }.distinctBy { it.id }
         val qs = ArrayList<Question>()
@@ -62,8 +84,71 @@ object Trials {
             if (qs.any { it.term == t.id }) continue
             d.questions.filter { it.term == t.id && it !in qs }.shuffled(rnd).firstOrNull()?.let { qs.add(it) }
         }
-        return Plan(terms.shuffled(rnd), qs.shuffled(rnd).map { it.shuffledChoices(rnd) })
+        // Mixed: mostly recognition, about a third typed (with a letter hint).
+        val cycle = listOf(Format.PICK_TERM, Format.TYPE, Format.PICK_MEANING, Format.PICK_TERM, Format.TRUE_FALSE, Format.TYPE, Format.PICK_MEANING)
+        val offset = rnd.nextInt(cycle.size)
+        val recalls = terms.shuffled(rnd).mapIndexed { i, t ->
+            val f = when (style) {
+                TYPE_ALL -> Format.TYPE
+                CHOICE -> if (i % 2 == 0) Format.PICK_TERM else Format.PICK_MEANING
+                else -> cycle[(i + offset) % cycle.size]
+            }
+            recall(t, f, d.terms, section, style, rnd)
+        }
+        return Plan(recalls, qs.shuffled(rnd).map { it.shuffledChoices(rnd) })
     }
+
+    /** A missed term comes back harder: typed with a hint (or the other pick format, for multiple choice only). */
+    fun retry(r: Recall, all: List<Term>, section: String, style: Int, rnd: Random = Random): Recall = when (style) {
+        CHOICE -> recall(r.term, if (r.format == Format.PICK_TERM) Format.PICK_MEANING else Format.PICK_TERM, all, section, style, rnd)
+        else -> Recall(r.term, Format.TYPE, hint = style == MIXED)
+    }
+
+    fun recall(t: Term, format: Format, all: List<Term>, section: String, style: Int, rnd: Random = Random): Recall {
+        // Distinct names and definitions, so exactly one choice is right.
+        val others = lookAlikes(t, all, section)
+            .filter { it.definition.isNotBlank() && norm(it.definition) != norm(t.definition) }
+            .distinctBy { norm(mainName(it)) }
+            .take(3)
+        val typed = Recall(t, Format.TYPE, hint = style == MIXED)
+        return when (format) {
+            Format.TYPE -> typed
+            Format.PICK_TERM, Format.PICK_MEANING -> {
+                if (others.size < 3) return typed
+                val opts = (others + t).shuffled(rnd)
+                Recall(t, format, opts.map { if (format == Format.PICK_TERM) it.term else it.definition }, opts.indexOf(t))
+            }
+            Format.TRUE_FALSE -> {
+                if (others.isEmpty()) return typed
+                val truth = rnd.nextBoolean()
+                Recall(t, format, listOf("True", "False"), if (truth) 0 else 1, if (truth) t else others.first())
+            }
+        }
+    }
+
+    /**
+     * Other key terms most easily mixed up with [t]: shared words, similar spelling, same section.
+     * These make the wrong choices, so a pick question still tests the difference (TH1 vs TH2).
+     */
+    fun lookAlikes(t: Term, all: List<Term>, section: String): List<Term> {
+        val name = norm(mainName(t))
+        val words = name.split(' ').map { singular(it) }.toSet()
+        val objectiveOf = all.associate { it.id to it.objective }
+        return all.filter { it.id != t.id && norm(it.term) != norm(t.term) }.map { o ->
+            val on = norm(mainName(o))
+            val ow = on.split(' ').map { singular(it) }.toSet()
+            val shared = (words intersect ow).size
+            val spelling = 1.0 - distance(name, on).toDouble() / maxOf(name.length, on.length, 1)
+            val same = if (o.objective.isNotEmpty() && objectiveOf[o.id] == t.objective) 0.5 else 0.0
+            o to shared * 2.0 + spelling * 2.0 + same
+        }.sortedByDescending { it.second }.map { it.first }
+    }
+
+    /** "clonal selection" → "c _ _ _ _ _   s _ _ _ _ _ _ _ _". */
+    fun letterHint(t: Term): String =
+        mainName(t).split(' ').filter { it.isNotEmpty() }.joinToString("   ") { w ->
+            w.mapIndexed { i, c -> if (i == 0 || !c.isLetter()) c.toString() else "_" }.joinToString(" ")
+        }
 
     // ---------------------------------------------------------------- typed answers
 
@@ -76,6 +161,9 @@ object Trials {
             else -> w
         }
     }
+
+    /** The term without its bracketed abbreviation: "antigen-presenting cells (APCs)" → "antigen-presenting cells". */
+    fun mainName(t: Term) = t.term.replace(Regex("\\s*\\([^)]*\\)"), "").trim().ifEmpty { t.term }
 
     /** The names a term can be typed as: "antigen-presenting cells (APCs)" → that, without the brackets, and "APCs". */
     fun names(t: Term): List<String> {

@@ -13,6 +13,9 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.clickable
+import dev.shugyo.data.Prefs
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,8 +66,8 @@ import dev.shugyo.game.Creatures
 private sealed interface TrialItem {
     val key: String
 
-    data class Recall(val term: Term) : TrialItem {
-        override val key get() = "t:" + term.id
+    data class Recall(val r: Trials.Recall) : TrialItem {
+        override val key get() = "t:" + r.term.id
     }
 
     data class Ask(val q: Question) : TrialItem {
@@ -102,15 +105,16 @@ fun TrialScreen(deckId: String, section: String) {
     var saved by remember(section) { mutableStateOf(false) }
     val best = remember(section, saved) { Trials.best(deck.id, section) }
 
+    val style = Prefs.settings.collectAsState().value.trialStyle
     fun start() {
-        val plan = Trials.plan(deck, section)
+        val plan = Trials.plan(deck, section, style)
         queue.clear()
-        queue.addAll(plan.terms.map { TrialItem.Recall(it) })
+        queue.addAll(plan.recalls.map { TrialItem.Recall(it) })
         queue.addAll(plan.questions.map { TrialItem.Ask(it) })
         firstTry.clear()
         mastered.clear()
         unique = queue.size
-        termCount = plan.terms.size
+        termCount = plan.recalls.size
         at = 0
         hits = 0
         hurt = 0
@@ -130,8 +134,13 @@ fun TrialScreen(deckId: String, section: String) {
             hits++
         } else {
             hurt++
-            // It comes back at the end (a question with its choices reshuffled).
-            queue.add(if (item is TrialItem.Ask) TrialItem.Ask(item.q.shuffledChoices()) else item)
+            // It comes back at the end: a question with its choices reshuffled, a key term in a harder format.
+            queue.add(
+                when (item) {
+                    is TrialItem.Ask -> TrialItem.Ask(item.q.shuffledChoices())
+                    is TrialItem.Recall -> TrialItem.Recall(Trials.retry(item.r, deck.terms, section, style))
+                }
+            )
         }
     }
 
@@ -167,7 +176,10 @@ fun TrialScreen(deckId: String, section: String) {
         }
 
         when {
-            !started -> TrialIntro(deck.objectives.count { it.section == section }, Trials.plan(deck, section), best, Modifier.weight(1f)) { start() }
+            !started -> {
+                val preview = remember(section, style) { Trials.plan(deck, section, style) }
+                TrialIntro(deck.objectives.count { it.section == section }, preview, style, best, Modifier.weight(1f)) { start() }
+            }
             done -> TrialDone(score, firstTry, queue.distinctBy { it.key }, best, Modifier.weight(1f), onAgain = { start() }) { Nav.back() }
             else -> {
                 AnimatedContent(
@@ -192,11 +204,11 @@ fun TrialScreen(deckId: String, section: String) {
                     ) {
                         val retry = item != null && item.key in firstTry
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Pill(if (item is TrialItem.Recall) "Part 1 · Key-term recall" else "Part 2 · Concept check", if (item is TrialItem.Recall) CardsColor else QuizColor)
+                            Pill(if (item is TrialItem.Recall) "Part 1 · Key terms" else "Part 2 · Concept check", if (item is TrialItem.Recall) CardsColor else QuizColor)
                             if (retry) Pill("Again: you missed this one", Gold)
                         }
                         when (item) {
-                            is TrialItem.Recall -> RecallCard(item.term, deck.terms, onAnswer = { ok -> answered(item, ok) }) { at++ }
+                            is TrialItem.Recall -> RecallCard(item.r, deck.terms, style, onAnswer = { ok -> answered(item, ok) }) { at++ }
                             is TrialItem.Ask -> AskCard(item.q, onAnswer = { ok -> answered(item, ok) }) { at++ }
                             null -> {}
                         }
@@ -208,7 +220,7 @@ fun TrialScreen(deckId: String, section: String) {
 }
 
 @Composable
-private fun TrialIntro(objectives: Int, plan: Trials.Plan, best: Trials.Best?, modifier: Modifier, onStart: () -> Unit) {
+private fun TrialIntro(objectives: Int, plan: Trials.Plan, style: Int, best: Trials.Best?, modifier: Modifier, onStart: () -> Unit) {
     Column(
         modifier
             .fillMaxWidth()
@@ -219,73 +231,150 @@ private fun TrialIntro(objectives: Int, plan: Trials.Plan, best: Trials.Best?, m
         InkCard(Modifier.fillMaxWidth(), border = BattleColor.copy(alpha = 0.45f)) {
             Text("Prove you know this whole section", color = Paper, fontWeight = FontWeight.Bold, fontSize = 18.sp)
             Spacer(Modifier.height(8.dp))
-            Text("⚔️ Part 1 · Key-term recall: ${plan.terms.size} terms. You see the definition and type the term from memory (small typos are fine).", color = Soft, fontSize = 14.sp)
+            Text(
+                "⚔️ Part 1 · Key terms: all ${plan.recalls.size}. " + when (style) {
+                    Trials.TYPE_ALL -> "You type every term from its definition (small typos are fine; tap Hint if you're stuck)."
+                    Trials.CHOICE -> "Pick the term for a definition, or the definition for a term."
+                    else -> "A mix: pick the term, pick its meaning, true or false, and type some with a letter hint."
+                },
+                color = Soft, fontSize = 14.sp,
+            )
             Spacer(Modifier.height(6.dp))
             Text("⚔️ Part 2 · Concept check: ${plan.questions.size} questions covering all $objectives objectives and every key term, from recall to scenarios.", color = Soft, fontSize = 14.sp)
             Spacer(Modifier.height(6.dp))
-            Text("Anything you miss comes back at the end until you get it right. Score ${Trials.CLEAR}%+ on the first try to earn the section's seal.", color = Faint, fontSize = 13.sp)
+            Text(
+                "Anything you miss comes back at the end until you get it right" +
+                    (if (style == Trials.CHOICE) "" else ", and a missed term comes back as one you type") +
+                    ". Score ${Trials.CLEAR}%+ on the first try to earn the section's seal.",
+                color = Faint, fontSize = 13.sp,
+            )
             best?.let {
                 Spacer(Modifier.height(8.dp))
                 Text(if (it.cleared) "🏅 Cleared · best ${it.percent}%" else "Best so far: ${it.percent}%", color = if (it.cleared) Good else Gold, fontSize = 13.sp)
             }
         }
-        BigButton("⚔️ Begin the trial", onStart, Modifier.fillMaxWidth(), color = BattleColor, textColor = Ink, enabled = plan.terms.isNotEmpty() || plan.questions.isNotEmpty())
-        if (plan.terms.isEmpty() && plan.questions.isEmpty()) {
+        Text("Key-term style", color = Faint, fontSize = 13.sp)
+        androidx.compose.foundation.layout.FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Trials.styles.forEachIndexed { n, label ->
+                val on = n == style
+                Box(
+                    Modifier
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
+                        .background(if (on) CardsColor else CardHigh)
+                        .clickable { Prefs.update { it.copy(trialStyle = n) } }
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                ) { Text(label, color = if (on) Ink else Paper, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+            }
+        }
+        BigButton("⚔️ Begin the trial", onStart, Modifier.fillMaxWidth(), color = BattleColor, textColor = Ink, enabled = plan.recalls.isNotEmpty() || plan.questions.isNotEmpty())
+        if (plan.recalls.isEmpty() && plan.questions.isEmpty()) {
             Text("This section has no key terms or questions yet. Run the deep check on the set first.", color = Faint, fontSize = 13.sp)
         }
     }
 }
 
 @Composable
-private fun RecallCard(t: Term, all: List<Term>, onAnswer: (Boolean) -> Unit, onNext: () -> Unit) {
-    var typed by remember(t.id) { mutableStateOf("") }
-    var result by remember(t.id) { mutableStateOf<Boolean?>(null) }
-    fun check(gaveUp: Boolean = false) {
+private fun RecallCard(r: Trials.Recall, all: List<Term>, style: Int, onAnswer: (Boolean) -> Unit, onNext: () -> Unit) {
+    val t = r.term
+    var result by remember(r) { mutableStateOf<Boolean?>(null) }
+    var picked by remember(r) { mutableIntStateOf(-1) }
+    fun answer(ok: Boolean) {
         if (result != null) return
-        val ok = !gaveUp && Trials.matches(t, typed, all)
         result = ok
         onAnswer(ok)
     }
     InkCard(Modifier.fillMaxWidth()) {
-        Text("Which key term is this?", color = Faint, fontSize = 13.sp)
-        Spacer(Modifier.height(8.dp))
-        RichText(t.definition, color = Paper)
-        Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
-            value = typed,
-            onValueChange = { if (result == null) typed = it },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            placeholder = { Text("Type the term…", color = Faint) },
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, imeAction = ImeAction.Done, autoCorrectEnabled = false),
-            keyboardActions = KeyboardActions(onDone = { if (typed.isNotBlank()) check() }),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = Paper, unfocusedTextColor = Paper, focusedBorderColor = CardsColor, unfocusedBorderColor = Line, cursorColor = CardsColor,
-            ),
-        )
+        when (r.format) {
+            Trials.Format.PICK_TERM -> {
+                Text("Which key term is this?", color = Faint, fontSize = 13.sp)
+                Spacer(Modifier.height(8.dp))
+                RichText(t.definition, color = Paper)
+            }
+            Trials.Format.PICK_MEANING -> {
+                Text("What does this key term mean?", color = Faint, fontSize = 13.sp)
+                Spacer(Modifier.height(6.dp))
+                Text(t.term, color = Paper, fontWeight = FontWeight.Bold, fontSize = 22.sp)
+            }
+            Trials.Format.TRUE_FALSE -> {
+                Text("True or false?", color = Faint, fontSize = 13.sp)
+                Spacer(Modifier.height(8.dp))
+                RichText(t.definition, color = Paper)
+                Spacer(Modifier.height(8.dp))
+                Text("This describes: ${r.shown?.term.orEmpty()}", color = CardsColor, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            }
+            Trials.Format.TYPE -> TypeIt(r, all, style, result) { ok -> answer(ok) }
+        }
+        if (r.format != Trials.Format.TYPE) {
+            Spacer(Modifier.height(12.dp))
+            r.choices.forEachIndexed { i, text ->
+                ChoiceRow(text = text, multi = false, picked = i == picked, checked = result != null, right = i == r.answer) {
+                    if (result == null) {
+                        picked = i
+                        answer(i == r.answer)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
         when (result) {
             true -> {
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(6.dp))
                 Text("✓ ${t.term}", color = Good, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                if (r.format != Trials.Format.PICK_TERM && r.format != Trials.Format.TYPE) RichText(t.definition, color = Soft)
                 if (t.example.isNotBlank()) Text(t.example, color = Soft, fontSize = 14.sp)
             }
             false -> {
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(6.dp))
                 Text("It's: ${t.term}", color = Bad, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                if (r.format == Trials.Format.PICK_MEANING || r.format == Trials.Format.TRUE_FALSE) RichText(t.definition, color = Soft)
+                if (r.format == Trials.Format.TRUE_FALSE && r.shown != null && r.shown.id != t.id) {
+                    Detail("${r.shown.term} is different", r.shown.definition, Gold)
+                }
                 if (t.simple.isNotBlank()) Detail("In plain words", t.simple, CardsColor)
                 if (t.mnemonic.isNotBlank()) Detail("Remember it", t.mnemonic, Gold)
-                Text("It'll come back at the end.", color = Faint, fontSize = 12.sp)
+                Text(if (style == Trials.CHOICE) "It'll come back at the end." else "It'll come back at the end, to type.", color = Faint, fontSize = 12.sp)
             }
             null -> {}
         }
     }
+    if (result != null) BigButton("Next →", onNext, Modifier.fillMaxWidth(), color = BattleColor, textColor = Ink)
+}
+
+/** Type the term from its definition. Mixed style shows a letter hint; Type-everything has a Hint button. */
+@Composable
+private fun TypeIt(r: Trials.Recall, all: List<Term>, style: Int, result: Boolean?, onAnswer: (Boolean) -> Unit) {
+    val t = r.term
+    var typed by remember(r) { mutableStateOf("") }
+    var hint by remember(r) { mutableStateOf(r.hint) }
+    Text("Type the key term", color = Faint, fontSize = 13.sp)
+    Spacer(Modifier.height(8.dp))
+    RichText(t.definition, color = Paper)
+    if (hint) {
+        Spacer(Modifier.height(8.dp))
+        Text(Trials.letterHint(t), color = CardsColor, fontWeight = FontWeight.Bold, fontSize = 18.sp, letterSpacing = 1.sp)
+    }
+    Spacer(Modifier.height(12.dp))
+    OutlinedTextField(
+        value = typed,
+        onValueChange = { if (result == null) typed = it },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+        placeholder = { Text("Type the term…", color = Faint) },
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, imeAction = ImeAction.Done, autoCorrectEnabled = false),
+        keyboardActions = KeyboardActions(onDone = { if (typed.isNotBlank()) onAnswer(Trials.matches(t, typed, all)) }),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = Paper, unfocusedTextColor = Paper, focusedBorderColor = CardsColor, unfocusedBorderColor = Line, cursorColor = CardsColor,
+        ),
+    )
     if (result == null) {
+        Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            GhostButton("Show me", { check(gaveUp = true) }, Modifier.weight(1f))
-            BigButton("Check", { check() }, Modifier.weight(2f), color = CardsColor, textColor = Ink, enabled = typed.isNotBlank())
+            if (!hint) GhostButton("Hint", { hint = true }, Modifier.weight(1f))
+            GhostButton("Show me", { onAnswer(false) }, Modifier.weight(1f))
+            BigButton("Check", { onAnswer(Trials.matches(t, typed, all)) }, Modifier.weight(1.6f), color = CardsColor, textColor = Ink, enabled = typed.isNotBlank())
         }
-    } else {
-        BigButton("Next →", onNext, Modifier.fillMaxWidth(), color = BattleColor, textColor = Ink)
     }
 }
 
@@ -336,8 +425,8 @@ private fun TrialDone(
                 ) {
                     when (it) {
                         is TrialItem.Recall -> Column {
-                            Text(it.term.term, color = Paper, fontWeight = FontWeight.SemiBold)
-                            Text(it.term.definition, color = Faint, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            Text(it.r.term.term, color = Paper, fontWeight = FontWeight.SemiBold)
+                            Text(it.r.term.definition, color = Faint, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                         }
                         is TrialItem.Ask -> Column {
                             Text(it.q.prompt, color = Paper, fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
