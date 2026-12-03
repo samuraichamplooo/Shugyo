@@ -5,8 +5,9 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
- * Spaced repetition: each card sits in a box. Knowing it moves it up a box and it comes back later;
- * missing it sends it back to the start so you see it again soon.
+ * Spaced repetition, like Anki. A new or missed card goes through short learning steps (by default it
+ * comes back in 1 minute, then 10), so you recall it again while it's fresh; once you know it, it moves
+ * on to days, in boxes: knowing it moves it up a box and it comes back later.
  */
 object Srs {
     /** Days until a card in each box is due again. */
@@ -14,6 +15,14 @@ object Srs {
     const val MASTERED_BOX = 4
 
     enum class Grade { AGAIN, HARD, GOOD, EASY }
+
+    /** Learning steps, in seconds, for each choice in Settings. */
+    val stepChoices = listOf(listOf(60, 600), listOf(60, 300, 900), listOf(30, 120, 600), emptyList())
+    val stepLabels = listOf("1m → 10m", "1m → 5m → 15m", "30s → 2m → 10m", "Off")
+
+    fun steps(): List<Int> = stepChoices[Prefs.current.learnSteps.coerceIn(0, stepChoices.size - 1)]
+
+    fun now() = System.currentTimeMillis()
 
     fun today(): Long = LocalDate.now().toEpochDay()
 
@@ -58,8 +67,27 @@ object Srs {
         coreIds(deck) + deck.objectives.filter { it.answer.isNotBlank() }.map { outcomeCard(it) } +
             deck.objectives.flatMap { o -> concepts(o).map { conceptCard(o, it) } }
 
-    fun grade(s: CardState?, g: Grade): CardState {
+    fun grade(s: CardState?, g: Grade, at: Long = now()): CardState {
         val cur = s ?: CardState()
+        val steps = steps()
+        val learning = s == null || cur.step >= 0
+        if (steps.isNotEmpty() && (learning || g == Grade.AGAIN)) {
+            // Learning (new, or relearning a miss): short steps measured in minutes.
+            val step = if (learning) cur.step.coerceIn(0, steps.size - 1) else 0
+            val lapse = if (!learning && g == Grade.AGAIN) 1 else 0
+            val box0 = if (lapse == 1) (cur.box - 2).coerceAtLeast(0) else cur.box
+            fun stay(seconds: Int, k: Int) = cur.copy(box = box0, due = today(), reps = cur.reps + 1, lapses = cur.lapses + lapse, step = k, dueAt = at + seconds * 1000L)
+            fun graduate(box: Int): CardState {
+                val b = box.coerceIn(1, intervals.size - 1)
+                return CardState(box = b, due = today() + intervals[b], reps = cur.reps + 1, lapses = cur.lapses, step = -1, dueAt = 0)
+            }
+            return when (g) {
+                Grade.AGAIN -> stay(steps[0], 0)
+                Grade.HARD -> stay(if (step + 1 < steps.size) (steps[step] + steps[step + 1]) / 2 else steps[step] * 3 / 2, step)
+                Grade.GOOD -> if (step + 1 < steps.size) stay(steps[step + 1], step + 1) else graduate(box0 + 1)
+                Grade.EASY -> graduate(maxOf(box0 + 2, 2))
+            }
+        }
         val box = when (g) {
             Grade.AGAIN -> 0
             Grade.HARD -> maxOf(1, cur.box)
@@ -75,9 +103,29 @@ object Srs {
         )
     }
 
+    /** When a card graded [g] comes back: "1m", "10m", "1d", "4d". */
+    fun nextLabel(s: CardState?, g: Grade): String {
+        val at = now()
+        val n = grade(s, g, at)
+        if (n.step >= 0) {
+            val sec = ((n.dueAt - at) / 1000).toInt()
+            return if (sec < 60) "${sec}s" else if (sec < 3600) "${(sec + 30) / 60}m" else "${(sec + 1800) / 3600}h"
+        }
+        val days = n.due - today()
+        return if (days <= 0) "soon" else "${days}d"
+    }
+
+    /** Cards due now: reviews due today, and learning cards whose minutes are up. */
     fun dueCards(deck: Deck, p: Progress): List<String> {
         val t = today()
-        return cardIds(deck).filter { id -> p.cards[id]?.let { it.due <= t } ?: false }
+        val n = now()
+        return cardIds(deck).filter { id -> p.cards[id]?.let { if (it.step >= 0) it.dueAt <= n else it.due <= t } ?: false }
+    }
+
+    /** Learning cards coming back within the hour (they join a session when their minutes are up). */
+    fun learningSoon(deck: Deck, p: Progress): Map<String, Long> {
+        val n = now()
+        return cardIds(deck).mapNotNull { id -> p.cards[id]?.takeIf { it.step >= 0 && it.dueAt > n && it.dueAt - n <= 3_600_000 }?.let { id to it.dueAt } }.toMap()
     }
 
     fun newCards(deck: Deck, p: Progress): List<String> = cardIds(deck).filter { it !in p.cards }

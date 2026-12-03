@@ -1,5 +1,9 @@
 package dev.shugyo.ui
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
@@ -145,6 +149,30 @@ fun SettingsScreen() {
                 }
                 SettingStepper("New flashcards a day", "Per study set", s.newCardsPerDay, 5, 100, 5) { v ->
                     Prefs.update { it.copy(newCardsPerDay = v) }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text("Flashcard learning steps", color = Paper, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "How soon a new or missed card comes back before it moves on to days. Short gaps test real recall.",
+                    color = Faint, fontSize = 13.sp,
+                )
+                Spacer(Modifier.height(8.dp))
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    dev.shugyo.data.Srs.stepLabels.forEachIndexed { n, label ->
+                        val on = n == s.learnSteps
+                        Text(
+                            label,
+                            color = if (on) Ink else Paper, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (on) CardsColor else CardHigh)
+                                .clickable { Prefs.update { it.copy(learnSteps = n) } }
+                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                        )
+                    }
                 }
                 SettingStepper("Daily XP goal", "Fills the ring on the home screen", s.dailyGoal, 50, 1000, 50) { v ->
                     Prefs.update { it.copy(dailyGoal = v) }

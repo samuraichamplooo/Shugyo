@@ -1,5 +1,7 @@
 package dev.shugyo.ui
 
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.LaunchedEffect
 import dev.shugyo.data.Prefs
 import androidx.compose.foundation.horizontalScroll
@@ -92,6 +94,25 @@ fun FlashcardsScreen(deckId: String, all: Boolean, starredOnly: Boolean) {
             addAll(if (shuffle && scope != "today") ids.shuffled() else ids)
         }
     }
+    // Cards in their learning steps, waiting out their minutes (card → when it's back). When one is due it
+    // joins the queue right after the card you're on.
+    val waiting = remember(scope, kinds, shuffle) {
+        mutableStateMapOf<String, Long>().apply {
+            if (scope == "today") putAll(Srs.learningSoon(deck, p).filterKeys { kindOk(it) && it !in queue })
+        }
+    }
+    var clock by remember { mutableLongStateOf(Srs.now()) }
+    LaunchedEffect(waiting.size, scope, kinds, shuffle) {
+        while (waiting.isNotEmpty()) {
+            clock = Srs.now()
+            val ready = waiting.filterValues { it <= clock }.entries.sortedBy { it.value }.map { it.key }
+            for (id in ready) {
+                waiting.remove(id)
+                if (id !in queue) queue.add(if (queue.isEmpty()) 0 else 1, id)
+            }
+            kotlinx.coroutines.delay(1000)
+        }
+    }
     val bout = remember(deck.id) {
         Bout(
             if (Creatures.hasPartner()) Creatures.partner() else null, Creatures.forKey(deck, "wild", ""), 1, "",
@@ -111,7 +132,7 @@ fun FlashcardsScreen(deckId: String, all: Boolean, starredOnly: Boolean) {
             cheer = ""
         }
     }
-    val total = done + queue.size
+    val total = done + queue.size + waiting.size
 
     Screen(
         "Wild Encounters", subtitle = deck.title, buddy = true,
@@ -155,6 +176,36 @@ fun FlashcardsScreen(deckId: String, all: Boolean, starredOnly: Boolean) {
                 flipped = false
             },
         )
+        if (queue.isEmpty() && waiting.isNotEmpty()) {
+            // Everything left is waiting out a learning step: count down to the next one.
+            val (nextId, at) = waiting.entries.minBy { it.value }.toPair()
+            val secs = ((at - clock) / 1000).coerceAtLeast(0)
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text("⏳", fontSize = 52.sp, modifier = Modifier.floaty())
+                Text("Next card back in %d:%02d".format(secs / 60, secs % 60), style = MaterialTheme.typography.headlineSmall, color = Paper)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "${waiting.size} card" + (if (waiting.size == 1) " is" else "s are") + " in their learning steps. " +
+                        "Seeing them again after a short gap, once you've half-forgotten, is what makes them stick.",
+                    color = Faint, textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(20.dp))
+                BigButton("Show it now", {
+                    waiting.remove(nextId)
+                    queue.add(nextId)
+                }, Modifier.fillMaxWidth(), color = CardsColor, textColor = Ink)
+                Spacer(Modifier.height(10.dp))
+                GhostButton("Done for now", { Nav.back() }, Modifier.fillMaxWidth())
+            }
+            return@Screen
+        }
         if (queue.isEmpty()) {
             Column(
                 Modifier
@@ -259,9 +310,10 @@ fun FlashcardsScreen(deckId: String, all: Boolean, starredOnly: Boolean) {
                         Triple(Srs.Grade.GOOD, "Good", Good),
                         Triple(Srs.Grade.EASY, "Easy", LearnColor),
                     ).forEach { (g, label, color) ->
-                        val next = Srs.grade(p.cards[cardId], g)
-                        val days = next.due - Srs.today()
-                        GradeButton(label, if (days <= 0) "soon" else "${days}d", color, Modifier.weight(1f)) {
+                        GradeButton(label, Srs.nextLabel(p.cards[cardId], g), color, Modifier.weight(1f)) {
+                            val backIn = Srs.nextLabel(p.cards[cardId], g)
+                            val next = Srs.grade(p.cards[cardId], g)
+                            val learning = next.step >= 0
                             val wasNew = cardId !in p.cards
                             val before = p.cards[cardId]?.box ?: 0
                             p.cards[cardId] = next
@@ -275,7 +327,8 @@ fun FlashcardsScreen(deckId: String, all: Boolean, starredOnly: Boolean) {
                             } else {
                                 val was = bout.foeHp
                                 val now = bondHp(next.box, ending = true)
-                                bout.hit(now, if (now == was) "Graze!" else "−${was - now}", term, strong = g == Srs.Grade.EASY)
+                                val back = "⏱ $backIn"
+                                bout.hit(now, if (learning) back else if (now == was) "Graze!" else "−${was - now}", term, strong = g == Srs.Grade.EASY)
                                 bout.retitle(bond(next.box))
                             }
                             if (before < Srs.MASTERED_BOX && next.box >= Srs.MASTERED_BOX) {
@@ -290,12 +343,15 @@ fun FlashcardsScreen(deckId: String, all: Boolean, starredOnly: Boolean) {
                             Stats.award(gained)
                             xp += gained
                             queue.removeAt(0)
-                            if (g == Srs.Grade.AGAIN) {
-                                // See it again in a few cards.
-                                queue.add(minOf(3, queue.size), cardId)
-                            } else {
-                                done++
-                                if (g != Srs.Grade.HARD) known++
+                            when {
+                                // In its learning steps: it waits out its minutes, then comes back.
+                                learning -> waiting[cardId] = next.dueAt
+                                // No learning steps: see it again in a few cards.
+                                g == Srs.Grade.AGAIN -> queue.add(minOf(3, queue.size), cardId)
+                                else -> {
+                                    done++
+                                    if (g != Srs.Grade.HARD) known++
+                                }
                             }
                             flipped = false
                         }

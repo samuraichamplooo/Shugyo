@@ -14,6 +14,7 @@ data class Settings(
     val audience: String = "a nursing student who wants hard ideas made simple and a little fun",
     val questionsPerObjective: Int = 4,
     val newCardsPerDay: Int = 25,
+    val learnSteps: Int = 0,                 // flashcard learning steps: see Srs.stepChoices
     val lastUrl: String = "",                // the in-app browser opens where you left off
     val bookmarks: String = "[]",            // JSON: [{"t": title, "u": url}]
     val recent: String = "[]",               // recently visited sites, same shape
@@ -56,6 +57,7 @@ object Prefs {
             audience = sp.getString("audience", d.audience) ?: d.audience,
             questionsPerObjective = sp.getInt("questionsPerObjective", d.questionsPerObjective),
             newCardsPerDay = sp.getInt("newCardsPerDay", d.newCardsPerDay),
+            learnSteps = sp.getInt("learnSteps", d.learnSteps),
             lastUrl = (sp.getString("lastUrl", d.lastUrl) ?: d.lastUrl)
                 // Early builds started on McGraw Hill Connect; that's no longer the default.
                 .let { if (it.trimEnd('/') == "https://connect.mheducation.com") "" else it },
@@ -95,6 +97,7 @@ object Prefs {
             .putString("audience", s.audience)
             .putInt("questionsPerObjective", s.questionsPerObjective)
             .putInt("newCardsPerDay", s.newCardsPerDay)
+            .putInt("learnSteps", s.learnSteps)
             .putString("lastUrl", s.lastUrl)
             .putString("bookmarks", s.bookmarks)
             .putString("recent", s.recent)

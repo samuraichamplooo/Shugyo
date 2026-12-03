@@ -244,7 +244,19 @@ data class Deck(
 }
 
 /** Spaced-repetition state of one flashcard. */
-data class CardState(val box: Int = 0, val due: Long = 0, val reps: Int = 0, val lapses: Int = 0)
+/**
+ * A flashcard's schedule. [box] is how well you know it (days between reviews grow with it); [due] is the
+ * day it's next due. While it's being learned (new, or missed), [step] is its learning step (≥ 0) and it
+ * comes back at [dueAt] (a clock time) within minutes; -1 once it has moved on to days.
+ */
+data class CardState(
+    val box: Int = 0,
+    val due: Long = 0,
+    val reps: Int = 0,
+    val lapses: Int = 0,
+    val step: Int = -1,
+    val dueAt: Long = 0,
+)
 
 /** What you've done with one study set. Saved next to it. */
 class Progress(
@@ -263,7 +275,7 @@ class Progress(
     fun toJson(): JSONObject {
         val c = JSONObject()
         for ((k, v) in cards) {
-            c.put(k, JSONObject().put("box", v.box).put("due", v.due).put("reps", v.reps).put("lapses", v.lapses))
+            c.put(k, JSONObject().put("box", v.box).put("due", v.due).put("reps", v.reps).put("lapses", v.lapses).put("step", v.step).put("dueAt", v.dueAt))
         }
         return JSONObject()
             .put("cards", c)
@@ -284,7 +296,7 @@ class Progress(
             o.optJSONObject("cards")?.let { c ->
                 for (k in c.keys()) {
                     val v = c.optJSONObject(k) ?: continue
-                    p.cards[k] = CardState(v.optInt("box"), v.optLong("due"), v.optInt("reps"), v.optInt("lapses"))
+                    p.cards[k] = CardState(v.optInt("box"), v.optLong("due"), v.optInt("reps"), v.optInt("lapses"), v.optInt("step", -1), v.optLong("dueAt"))
                 }
             }
             p.learned.addAll(stringsOf(o.optJSONArray("learned")))
