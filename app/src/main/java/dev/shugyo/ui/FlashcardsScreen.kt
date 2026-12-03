@@ -1,5 +1,6 @@
 package dev.shugyo.ui
 
+import androidx.compose.runtime.LaunchedEffect
 import dev.shugyo.data.Prefs
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.animation.core.animateFloatAsState
@@ -90,6 +91,12 @@ fun FlashcardsScreen(deckId: String, all: Boolean, starredOnly: Boolean) {
             }
             addAll(if (shuffle && scope != "today") ids.shuffled() else ids)
         }
+    }
+    val bout = remember(deck.id) {
+        Bout(
+            if (Creatures.hasPartner()) Creatures.partner() else null, Creatures.forKey(deck, "wild", ""), 1, "",
+            BOND_HP, 50, FoeKind.WILD, BOND_HP, befriends = true,
+        )
     }
     var done by remember(scope, kinds, shuffle) { mutableIntStateOf(0) }
     var known by remember(scope, kinds, shuffle) { mutableIntStateOf(0) }
@@ -199,28 +206,33 @@ fun FlashcardsScreen(deckId: String, all: Boolean, starredOnly: Boolean) {
             Spacer(Modifier.height(6.dp))
             Bar(done.toFloat() / total.coerceAtLeast(1), CardsColor, height = 6.dp)
         }
-        // The creature this card belongs to, and how close you are to befriending it.
-        val creature = remember(deck.id, cardId) { creatureFor(deck, cardId) }
+        // The card's creature on the battle stage: knowing the card lands a hit, and a full bond befriends it.
         val box = p.cards[cardId]?.box ?: 0
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CreatureView(creature, Modifier.size(70.dp), faceLeft = true, hitKey = startle, cheerKey = happy)
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    cheer.ifEmpty { if (box == 0) "A wild ${creature.name} appeared! ${creature.element.emoji}" else "${creature.name} is back! ${creature.element.emoji}" },
-                    color = if (cheer.isNotEmpty()) Good else Paper, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
-                )
-                Text(
-                    "Bond " + "♥".repeat(minOf(box, Srs.MASTERED_BOX)) + "♡".repeat((Srs.MASTERED_BOX - box).coerceAtLeast(0)),
-                    color = CardsColor, fontSize = 14.sp,
+        val onStage = remember { mutableStateOf("") }
+        LaunchedEffect(cardId) {
+            if (onStage.value == cardId) return@LaunchedEffect
+            val firstOne = onStage.value.isEmpty()
+            onStage.value = cardId
+            if (bout.myHp == 0) {
+                bout.revive()
+                bout.say(Who.SYS, "${bout.me.first.name} ate an onigiri! 🍙 Back to full HP.")
+            }
+            val c = creatureFor(deck, cardId)
+            if (firstOne) {
+                bout.newFoe(c, bondHp(box), 1, bond(box), BOND_HP)
+                bout.intro()
+            } else {
+                bout.newFoe(
+                    c, bondHp(box), 1, bond(box), BOND_HP,
+                    line = when {
+                        box >= Srs.MASTERED_BOX -> "Your friend ${c.name} wants to spar!"
+                        box > 0 -> "${c.name} is back! ${c.element.emoji}"
+                        else -> "A wild ${c.name} appeared! ${c.element.emoji}"
+                    },
                 )
             }
         }
+        BattleStage(bout, Modifier.padding(top = 6.dp), height = 184.dp)
         Box(
             Modifier
                 .weight(1f)
@@ -256,9 +268,18 @@ fun FlashcardsScreen(deckId: String, all: Boolean, starredOnly: Boolean) {
                             if (cardId.startsWith("t:")) p.seen.add(cardId.removePrefix("t:"))
                             if (g == Srs.Grade.AGAIN) startle++ else happy++
                             Fx.answer(g != Srs.Grade.AGAIN, spark = false)
+                            val term = if (cardId.startsWith("t:")) deck.term(cardId.removePrefix("t:"))?.term.orEmpty() else ""
+                            if (g == Srs.Grade.AGAIN) {
+                                bout.miss((bout.myHp - 10).coerceAtLeast(0), "−10", term)
+                            } else {
+                                val was = bout.foeHp
+                                val now = bondHp(next.box, ending = true)
+                                bout.hit(now, if (now == was) "Graze!" else "−${was - now}", term, strong = g == Srs.Grade.EASY)
+                                bout.retitle(bond(next.box))
+                            }
                             if (before < Srs.MASTERED_BOX && next.box >= Srs.MASTERED_BOX) {
                                 if (cardId.startsWith("t:")) p.friends.add(cardId.removePrefix("t:"))
-                                cheer = "🤝 You befriended ${creature.name}!"
+                                cheer = "🤝 You befriended ${bout.foe.name}!"
                                 Stats.award(10)
                                 xp += 10
                             }
@@ -536,3 +557,14 @@ private fun FilterChip(label: String, on: Boolean, color: Color, onClick: () -> 
             .padding(horizontal = 12.dp, vertical = 7.dp),
     )
 }
+
+/** A creature's HP is how far its bond has to go: full when new, empty when befriended. */
+private const val BOND_HP = Srs.MASTERED_BOX * 10
+
+/** HP for a card in [box]; a friend you're reviewing still takes one hit ([ending]: after grading, 0 when full). */
+private fun bondHp(box: Int, ending: Boolean = false): Int {
+    val left = (Srs.MASTERED_BOX - box).coerceAtLeast(0) * 10
+    return if (left == 0 && !ending) 10 else left
+}
+
+private fun bond(box: Int) = "Bond " + "♥".repeat(minOf(box, Srs.MASTERED_BOX)) + "♡".repeat((Srs.MASTERED_BOX - box).coerceAtLeast(0))

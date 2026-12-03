@@ -96,7 +96,7 @@ internal sealed interface Act {
         val special: Boolean, val spFrom: Int, val spTo: Int, val me: Int,
     ) : Act
     data class Miss(val meFrom: Int, val meTo: Int, val label: String, val term: String, val foe: Int, val sp: Int) : Act
-    data class NewFoe(val foe: Int, val me: Int, val sp: Int) : Act
+    data class NewFoe(val foe: Int, val me: Int, val sp: Int, val line: String) : Act
     data class Revive(val me: Int, val foe: Int, val sp: Int) : Act
     data class Line(val who: Who, val text: String) : Act
 }
@@ -116,6 +116,8 @@ class Bout(
     val kind: FoeKind,
     foeMaxHp: Int = foeHp,
     myMaxHp: Int = myHp,
+    /** Knocking this foe out befriends it instead (flashcards). */
+    val befriends: Boolean = false,
 ) {
     /** Your partner (the first starter stands in if you haven't picked one). */
     val me: Pair<Species, Int> = partner ?: (Creatures.starters[0].species to 1)
@@ -170,14 +172,19 @@ class Bout(
         acts.trySend(Act.Miss(from, myHp, label.ifEmpty { "−${from - myHp}" }, term, foeHp, sp))
     }
 
-    /** The next opponent steps in. */
-    fun newFoe(s: Species, hp: Int, stage: Int = foeStage, title: String = foeTitle) {
+    /** The next opponent steps in ([line]: what the text box says, instead of the usual entrance). */
+    fun newFoe(s: Species, hp: Int, stage: Int = foeStage, title: String = foeTitle, max: Int = hp, line: String = "") {
         foe = s
         foeStage = stage
         foeTitle = title
-        foeMax = hp.coerceAtLeast(1)
-        foeHp = hp.coerceAtLeast(0)
-        acts.trySend(Act.NewFoe(foeHp, myHp, sp))
+        foeMax = max.coerceAtLeast(1)
+        foeHp = hp.coerceIn(0, foeMax)
+        acts.trySend(Act.NewFoe(foeHp, myHp, sp, line))
+    }
+
+    /** Changes the label on the foe's nameplate. */
+    fun retitle(title: String) {
+        foeTitle = title
     }
 
     /** Your partner gets back up (an onigiri, a new round). */
@@ -607,6 +614,17 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
                 }
             }
             wait(if (act.level > 0) 1000 else 700)
+            if (act.foeTo == 0 && b.befriends) {
+                // Befriended, not beaten.
+                emote(false, "❤️")
+                foeCheer++
+                meCheer++
+                say(Who.SYS, "$foeName's bond is full! 🤝")
+                wait(1200)
+                emote(true, "✨")
+                say(Who.ME, listOf("A new friend!", "友達だ！ (We're friends!)", "Welcome to the team!").random())
+                return@coroutineScope
+            }
             if (act.foeTo == 0) {
                 say(Who.FOE, set.ko.random())
                 emote(false, "💫")
@@ -680,11 +698,11 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
                 foeIn.snapTo(1f)
                 launch { foeIn.animateTo(0f, spring(dampingRatio = 0.6f, stiffness = 260f)) }
             }
-            say(Who.SYS, Lines.fill(set.intro, foeName, ""))
+            say(Who.SYS, act.line.ifEmpty { Lines.fill(set.intro, foeName, "") })
             wait(900)
             emote(false, "❗")
             foeCheer++
-            say(Who.FOE, set.boast.random())
+            if (act.line.isEmpty()) say(Who.FOE, set.boast.random())
         }
 
         is Act.Revive -> {
