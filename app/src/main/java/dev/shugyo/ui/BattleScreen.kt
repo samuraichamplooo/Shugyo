@@ -275,8 +275,10 @@ private fun Battle(
                         xp += gained
                     } else {
                         combo = 0
-                        hp = (hp - 25).coerceAtLeast(0)
-                        bout.miss(hp, "−25", deck.term(q.term)?.term.orEmpty())
+                        if (dev.shugyo.data.Bag.use("guard")) bout.block() else {
+                            hp = (hp - 25).coerceAtLeast(0)
+                            bout.miss(hp, "−25", deck.term(q.term)?.term.orEmpty())
+                        }
                         enemyAttack++
                         partnerHit++
                         popup = "−25"

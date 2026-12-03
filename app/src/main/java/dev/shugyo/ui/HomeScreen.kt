@@ -74,6 +74,7 @@ fun HomeScreen(loaded: Boolean) {
                 }
             }
             item { TrainerCard(settings.xp, settings.dailyGoal) }
+            item { Box(Modifier.enter(1)) { QuestsCard() } }
 
             if (run.running) {
                 item {

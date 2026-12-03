@@ -268,6 +268,7 @@ fun FlashcardsScreen(deckId: String, all: Boolean, starredOnly: Boolean) {
                             if (cardId.startsWith("t:")) p.seen.add(cardId.removePrefix("t:"))
                             if (g == Srs.Grade.AGAIN) startle++ else happy++
                             Fx.answer(g != Srs.Grade.AGAIN, spark = false)
+                            dev.shugyo.data.Bag.note(dev.shugyo.data.Bag.Ev.CARD)
                             val term = if (cardId.startsWith("t:")) deck.term(cardId.removePrefix("t:"))?.term.orEmpty() else ""
                             if (g == Srs.Grade.AGAIN) {
                                 bout.miss((bout.myHp - 10).coerceAtLeast(0), "−10", term)

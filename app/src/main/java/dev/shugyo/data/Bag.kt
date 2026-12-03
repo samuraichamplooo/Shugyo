@@ -1,0 +1,213 @@
+package dev.shugyo.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlin.random.Random
+
+/**
+ * Your bag: coins, battle items, stage themes, and today's three quests. Studying fills it: quests pay
+ * coins (and a bonus for all three), battles won pay a little, an exam passed pays a lot.
+ */
+object Bag {
+    data class State(
+        val coins: Int = 0,
+        val smoke: Int = 1,
+        val guard: Int = 1,
+        val tea: Int = 0,
+        /** Right answers left on the Focus Tea you drank (double XP while > 0). */
+        val teaLeft: Int = 0,
+        val themes: Set<String> = setOf("dojo"),
+        val theme: String = "dojo",
+        val day: Long = 0,
+        val quests: List<String> = emptyList(),
+        val progress: Map<String, Int> = emptyMap(),
+        val done: Set<String> = emptySet(),
+        val bonus: Boolean = false,
+    )
+
+    /** Things you do that quests count. */
+    enum class Ev { RIGHT, STREAK5, SPECIAL, KO, BEFRIEND, CARD, LESSON, TRIAL, XP }
+
+    class Quest(val id: String, val ev: Ev, val target: Int, val coins: Int, val title: String, val emoji: String)
+
+    val catalog = listOf(
+        Quest("right10", Ev.RIGHT, 10, 20, "Get 10 answers right", "✅"),
+        Quest("right25", Ev.RIGHT, 25, 40, "Get 25 answers right", "✅"),
+        Quest("streak5", Ev.STREAK5, 1, 30, "Get 5 right in a row", "🔥"),
+        Quest("special", Ev.SPECIAL, 1, 30, "Land a special move", "⚡"),
+        Quest("ko3", Ev.KO, 3, 30, "Win 3 battles", "⚔️"),
+        Quest("friend2", Ev.BEFRIEND, 2, 30, "Befriend 2 creatures", "🤝"),
+        Quest("cards20", Ev.CARD, 20, 25, "Review 20 flashcards", "🃏"),
+        Quest("lesson1", Ev.LESSON, 1, 30, "Pass a lesson spar", "⛩"),
+        Quest("trial1", Ev.TRIAL, 1, 40, "Finish a section trial", "🏯"),
+        Quest("xp150", Ev.XP, 150, 30, "Earn 150 XP", "⭐"),
+    )
+    const val BONUS = 50
+
+    class Item(val id: String, val emoji: String, val name: String, val price: Int, val what: String)
+
+    val items = listOf(
+        Item("smoke", "💨", "Smoke Bomb", 20, "Clears away two wrong choices on a question (not in exams)."),
+        Item("guard", "🛡️", "Guard Charm", 25, "Blocks the next counterattack in a quiz or the Battle Dojo."),
+        Item("tea", "🍵", "Focus Tea", 40, "Double XP for your next 10 right answers."),
+    )
+
+    class Theme(val id: String, val emoji: String, val name: String, val price: Int)
+
+    val themes = listOf(
+        Theme("dojo", "🥋", "Dojo", 0),
+        Theme("sakura", "🌸", "Sakura Garden", 80),
+        Theme("night", "🌙", "Moonlit Night", 80),
+        Theme("sea", "🌊", "Seaside", 80),
+        Theme("volcano", "🌋", "Volcano", 120),
+        Theme("shrine", "⛩️", "Shrine Gate", 120),
+    )
+
+    private var sp: SharedPreferences? = null
+    private val _state = MutableStateFlow(State())
+    val state: StateFlow<State> = _state
+    val current get() = _state.value
+
+    /** Things worth a pop on screen ("🎯 Quest done! +30 🪙"). */
+    val news = MutableSharedFlow<String>(extraBufferCapacity = 8)
+
+    fun init(ctx: Context) {
+        val p = ctx.getSharedPreferences("bag", Context.MODE_PRIVATE)
+        sp = p
+        _state.value = State(
+            coins = p.getInt("coins", 0),
+            smoke = p.getInt("smoke", 1),
+            guard = p.getInt("guard", 1),
+            tea = p.getInt("tea", 0),
+            teaLeft = p.getInt("teaLeft", 0),
+            themes = p.getStringSet("themes", null)?.toSet() ?: setOf("dojo"),
+            theme = p.getString("theme", "dojo") ?: "dojo",
+            day = p.getLong("day", 0),
+            quests = p.getString("quests", "").orEmpty().split(",").filter { it.isNotBlank() },
+            progress = p.getString("progress", "").orEmpty().split(",").mapNotNull {
+                val k = it.substringBefore(":", "")
+                val v = it.substringAfter(":", "").toIntOrNull()
+                if (k.isBlank() || v == null) null else k to v
+            }.toMap(),
+            done = p.getStringSet("done", null)?.toSet() ?: emptySet(),
+            bonus = p.getBoolean("bonus", false),
+        )
+        rollDay()
+    }
+
+    @Synchronized
+    private fun update(f: (State) -> State) {
+        val s = f(_state.value)
+        _state.value = s
+        sp?.edit()
+            ?.putInt("coins", s.coins)
+            ?.putInt("smoke", s.smoke)
+            ?.putInt("guard", s.guard)
+            ?.putInt("tea", s.tea)
+            ?.putInt("teaLeft", s.teaLeft)
+            ?.putStringSet("themes", s.themes)
+            ?.putString("theme", s.theme)
+            ?.putLong("day", s.day)
+            ?.putString("quests", s.quests.joinToString(","))
+            ?.putString("progress", s.progress.entries.joinToString(",") { "${it.key}:${it.value}" })
+            ?.putStringSet("done", s.done)
+            ?.putBoolean("bonus", s.bonus)
+            ?.apply()
+    }
+
+    /** A new day brings three new quests (all different kinds), the same for the whole day. */
+    fun rollDay() {
+        val t = Srs.today()
+        if (current.day == t && current.quests.size == 3) return
+        val picked = catalog.shuffled(Random(t * 7919)).distinctBy { it.ev }.take(3).map { it.id }
+        update { it.copy(day = t, quests = picked, progress = emptyMap(), done = emptySet(), bonus = false) }
+    }
+
+    fun quest(id: String) = catalog.firstOrNull { it.id == id }
+
+    /** Counts something you did toward today's quests, paying out any that complete. */
+    fun note(ev: Ev, n: Int = 1) {
+        if (sp == null || n <= 0) return
+        rollDay()
+        val s = current
+        val mine = s.quests.mapNotNull { quest(it) }.filter { it.ev == ev && it.id !in s.done }
+        if (mine.isEmpty()) return
+        var coins = 0
+        val progress = s.progress.toMutableMap()
+        val done = s.done.toMutableSet()
+        for (q in mine) {
+            val now = (progress[q.id] ?: 0) + n
+            progress[q.id] = now.coerceAtMost(q.target)
+            if (now >= q.target) {
+                done.add(q.id)
+                coins += q.coins
+                news.tryEmit("🎯 ${q.title}! +${q.coins} 🪙")
+            }
+        }
+        var bonus = s.bonus
+        if (!bonus && s.quests.all { it in done }) {
+            bonus = true
+            coins += BONUS
+            news.tryEmit("🏆 All 3 quests done! +$BONUS 🪙")
+        }
+        update { it.copy(progress = progress, done = done, bonus = bonus, coins = it.coins + coins) }
+    }
+
+    /** Coins for something else (a battle won, an exam passed). */
+    fun earn(coins: Int, why: String = "") {
+        if (sp == null || coins <= 0) return
+        update { it.copy(coins = it.coins + coins) }
+        if (why.isNotEmpty()) news.tryEmit("$why +$coins 🪙")
+    }
+
+    fun count(item: String) = when (item) {
+        "smoke" -> current.smoke
+        "guard" -> current.guard
+        "tea" -> current.tea
+        else -> 0
+    }
+
+    fun buy(item: Item): Boolean {
+        if (current.coins < item.price) return false
+        update {
+            when (item.id) {
+                "smoke" -> it.copy(coins = it.coins - item.price, smoke = it.smoke + 1)
+                "guard" -> it.copy(coins = it.coins - item.price, guard = it.guard + 1)
+                else -> it.copy(coins = it.coins - item.price, tea = it.tea + 1)
+            }
+        }
+        return true
+    }
+
+    /** Uses one of an item, if you have one. */
+    fun use(item: String): Boolean {
+        if (count(item) <= 0) return false
+        update {
+            when (item) {
+                "smoke" -> it.copy(smoke = it.smoke - 1)
+                "guard" -> it.copy(guard = it.guard - 1)
+                else -> it.copy(tea = it.tea - 1, teaLeft = it.teaLeft + 10)
+            }
+        }
+        return true
+    }
+
+    /** A right answer: counts down a Focus Tea. */
+    fun rightAnswer() {
+        if (current.teaLeft > 0) update { it.copy(teaLeft = it.teaLeft - 1) }
+    }
+
+    fun buyTheme(t: Theme): Boolean {
+        if (t.id in current.themes) return true
+        if (current.coins < t.price) return false
+        update { it.copy(coins = it.coins - t.price, themes = it.themes + t.id, theme = t.id) }
+        return true
+    }
+
+    fun wear(t: Theme) {
+        if (t.id in current.themes) update { it.copy(theme = t.id) }
+    }
+}

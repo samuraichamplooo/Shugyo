@@ -165,6 +165,7 @@ fun TrialScreen(deckId: String, section: String) {
     val score = if (unique == 0) 0 else firstTry.values.count { it } * 100 / unique
     if (done && !saved) {
         saved = true
+        dev.shugyo.data.Bag.note(dev.shugyo.data.Bag.Ev.TRIAL)
         Trials.save(deck.id, section, score, length)
         Stats.award(firstTry.values.count { it } * 4 + if (score >= Trials.CLEAR && length == Trials.FULL) 60 else 0)
     }

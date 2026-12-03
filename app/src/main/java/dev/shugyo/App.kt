@@ -29,6 +29,7 @@ class App : Application() {
             ""
         }
         Prefs.init(this)
+        dev.shugyo.data.Bag.init(this)
         Store.init(this)
         Basket.init(this)
         dev.shugyo.game.Sound.init(this)

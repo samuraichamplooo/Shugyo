@@ -135,6 +135,7 @@ fun LessonPlayer(deckId: String, index: Int) {
     }
 
     fun finishObjective() {
+        if (passed && questions.isNotEmpty()) dev.shugyo.data.Bag.note(dev.shugyo.data.Bag.Ev.LESSON)
         if (passed && o.id !in p.learned) {
             p.learned.add(o.id)
             Store.progressChanged(deck.id)

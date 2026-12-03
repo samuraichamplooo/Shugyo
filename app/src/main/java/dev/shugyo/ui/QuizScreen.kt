@@ -175,6 +175,7 @@ fun QuizScreen(deckId: String, objectiveId: String, missedOnly: Boolean) {
                     results[q.id] = ok
                     val term = deck.term(q.term)?.term.orEmpty()
                     if (ok) bout.hit((bout.foeHp - if (bout.specialReady) 20 else 10).coerceAtLeast(0), term = term, strong = q.level >= 3)
+                    else if (dev.shugyo.data.Bag.use("guard")) bout.block()
                     else bout.miss((bout.myHp - 10).coerceAtLeast(0), term = term)
                     if (ok) p.qRight[q.id] = (p.qRight[q.id] ?: 0) + 1 else p.qWrong[q.id] = (p.qWrong[q.id] ?: 0) + 1
                     Store.progressChanged(deck.id)

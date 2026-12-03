@@ -101,6 +101,7 @@ internal sealed interface Act {
     data class Miss(val meFrom: Int, val meTo: Int, val label: String, val term: String, val foe: Int, val sp: Int) : Act
     data class NewFoe(val foe: Int, val me: Int, val sp: Int, val line: String) : Act
     data class Revive(val me: Int, val foe: Int, val sp: Int) : Act
+    data class Block(val me: Int, val foe: Int, val sp: Int) : Act
     data class Line(val who: Who, val text: String) : Act
 }
 
@@ -165,6 +166,21 @@ class Bout(
             else -> 0
         }
         acts.trySend(Act.Hit(from, foeHp, label.ifEmpty { "−${from - foeHp}" }, term, level, special, spFrom, sp, myHp))
+        if (special) dev.shugyo.data.Bag.note(dev.shugyo.data.Bag.Ev.SPECIAL)
+        if (from > 0 && foeHp == 0) {
+            if (befriends) {
+                dev.shugyo.data.Bag.note(dev.shugyo.data.Bag.Ev.BEFRIEND)
+            } else {
+                dev.shugyo.data.Bag.note(dev.shugyo.data.Bag.Ev.KO)
+                dev.shugyo.data.Bag.earn(5)
+            }
+        }
+    }
+
+    /** A wrong answer, but a Guard Charm takes the hit. */
+    fun block() {
+        streak = 0
+        acts.trySend(Act.Block(myHp, foeHp, sp))
     }
 
     /** A wrong answer: your partner drops to [to] HP. */
@@ -317,6 +333,7 @@ private object K {
     const val SHARD = 10
     const val HAZE = 11
     const val FLAME = 12
+    const val SHIELD = 13
 }
 
 private class FloatText(val id: Long, val text: String, val color: Color, val at: Offset, val big: Boolean)
@@ -418,19 +435,17 @@ fun BattleStage(bout: Bout, modifier: Modifier = Modifier, height: Dp = 220.dp) 
 
         val meName = bout.me.first.name
         val foe = bout.foe
+        val theme = dev.shugyo.data.Bag.state.collectAsState().value.theme
         Box(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer { translationX = s.shakeX.value * 9f * px }
                 .clip(RoundedCornerShape(22.dp))
-                .background(
-                    Brush.verticalGradient(
-                        listOf(lerpC(foe.element.dark, Ink, 0.35f), lerpC(Card, foe.element.dark, 0.25f), lerpC(bout.me.first.element.dark, Ink, 0.5f)),
-                    ),
-                ),
+                .background(Brush.verticalGradient(sky(theme, foe.element, bout.me.first.element))),
         ) {
-            // Sky glow and the two platforms.
+            // Scenery, sky glow and the two platforms.
             Canvas(Modifier.fillMaxSize()) {
+                scenery(theme)
                 drawCircle(
                     Brush.radialGradient(listOf(foe.element.main.copy(alpha = 0.28f), Color.Transparent), Offset(w * 0.78f, h * 0.12f), w * 0.6f),
                     w * 0.6f, Offset(w * 0.78f, h * 0.12f),
@@ -505,6 +520,66 @@ fun BattleStage(bout: Bout, modifier: Modifier = Modifier, height: Dp = 220.dp) 
 }
 
 private fun lerpC(a: Color, b: Color, f: Float) = androidx.compose.ui.graphics.lerp(a, b, f)
+
+/** The sky for a stage theme (bought in the shop); the Dojo takes its colours from the two fighters. */
+private fun sky(theme: String, foe: Element, me: Element): List<Color> = when (theme) {
+    "sakura" -> listOf(Color(0xFFF7B6C8), Color(0xFFB5577A), Color(0xFF3A1626))
+    "night" -> listOf(Color(0xFF0B1540), Color(0xFF1E2C5E), Color(0xFF0A0F24))
+    "sea" -> listOf(Color(0xFF7FD3F5), Color(0xFF2E86C1), Color(0xFF0F3D63))
+    "volcano" -> listOf(Color(0xFF2A0606), Color(0xFF8A2A10), Color(0xFF2A0A05))
+    "shrine" -> listOf(Color(0xFFF6B26B), Color(0xFFC2452D), Color(0xFF3A1410))
+    else -> listOf(lerpC(foe.dark, Ink, 0.35f), lerpC(Card, foe.dark, 0.25f), lerpC(me.dark, Ink, 0.5f))
+}
+
+/** A theme's backdrop: blossoms, a moon and stars, the sea, a volcano, a torii gate. */
+private fun DrawScope.scenery(theme: String) {
+    val w = size.width
+    val h = size.height
+    val r = Random(theme.hashCode())
+    when (theme) {
+        "sakura" -> {
+            drawCircle(Color(0xFFFFD1DC).copy(alpha = 0.55f), w * 0.16f, Offset(w * 0.08f, h * 0.02f))
+            drawCircle(Color(0xFFFFC1D0).copy(alpha = 0.45f), w * 0.12f, Offset(w * 0.24f, -h * 0.02f))
+            repeat(18) {
+                val c = Offset(r.nextFloat() * w, r.nextFloat() * h * 0.8f)
+                rotate(r.nextFloat() * 180f, c) { drawOval(Color(0xFFFFE4EC), Offset(c.x - 5 * density, c.y - 2.5f * density), Size(10 * density, 5 * density), alpha = 0.75f) }
+            }
+        }
+        "night" -> {
+            repeat(30) { drawCircle(Color.White, (0.8f + r.nextFloat() * 1.4f) * density, Offset(r.nextFloat() * w, r.nextFloat() * h * 0.7f), alpha = 0.4f + r.nextFloat() * 0.5f) }
+            val m = Offset(w * 0.5f, h * 0.2f)
+            drawCircle(Brush.radialGradient(listOf(Color(0x66FFF6D5), Color.Transparent), m, h * 0.4f), h * 0.4f, m)
+            drawCircle(Color(0xFFFFF3C4), h * 0.11f, m)
+        }
+        "sea" -> {
+            drawRect(Color(0xFF1B6FA8).copy(alpha = 0.6f), Offset(0f, h * 0.48f), Size(w, h * 0.52f))
+            repeat(6) { i ->
+                val y = h * (0.52f + i * 0.07f)
+                drawLine(Color.White.copy(alpha = 0.25f), Offset(r.nextFloat() * w * 0.4f, y), Offset(w * (0.5f + r.nextFloat() * 0.5f), y), 2 * density)
+            }
+            drawCircle(Color(0xFFFFF4C2).copy(alpha = 0.9f), h * 0.09f, Offset(w * 0.5f, h * 0.16f))
+        }
+        "volcano" -> {
+            val p = Path().apply {
+                moveTo(w * 0.22f, h * 0.62f); lineTo(w * 0.42f, h * 0.16f); lineTo(w * 0.52f, h * 0.16f); lineTo(w * 0.74f, h * 0.62f); close()
+            }
+            drawPath(p, Color(0xFF1A0606).copy(alpha = 0.85f))
+            drawOval(Color(0xFFFF7A1A).copy(alpha = 0.8f), Offset(w * 0.42f, h * 0.13f), Size(w * 0.1f, h * 0.06f))
+            repeat(20) { drawCircle(if (it % 2 == 0) Color(0xFFFFB347) else Color(0xFFFF5A1F), (1 + r.nextFloat() * 2) * density, Offset(r.nextFloat() * w, r.nextFloat() * h), alpha = 0.6f) }
+        }
+        "shrine" -> {
+            drawCircle(Color(0xFFFFE0A3).copy(alpha = 0.7f), h * 0.14f, Offset(w * 0.5f, h * 0.36f))
+            val c = Color(0xFF3A0E0A).copy(alpha = 0.8f)
+            val x0 = w * 0.36f
+            val x1 = w * 0.64f
+            val top = h * 0.12f
+            drawRect(c, Offset(x0 - w * 0.04f, top), Size(x1 - x0 + w * 0.08f, h * 0.035f))
+            drawRect(c, Offset(x0 - w * 0.01f, top + h * 0.09f), Size(x1 - x0 + w * 0.02f, h * 0.025f))
+            drawRect(c, Offset(x0, top), Size(w * 0.02f, h * 0.55f))
+            drawRect(c, Offset(x1 - w * 0.02f, top), Size(w * 0.02f, h * 0.55f))
+        }
+    }
+}
 
 private fun DrawScope.pad(c: Offset, w: Float, h: Float, e: Element) {
     drawOval(
@@ -736,6 +811,25 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
             say(Who.SYS, "$meName is back on its feet!")
         }
 
+        is Act.Block -> {
+            shownFoe = act.foe
+            shownSp = act.sp
+            shownMe = act.me
+            say(Who.SYS, "$foeName used ${b.foe.element.move}!")
+            foeAtk++
+            wait(150)
+            val (v, travel) = volley(b.foe.element, g.foe, g.me, now(), g.px)
+            shots.addAll(v)
+            wait(travel.toLong())
+            shots.add(Shot(K.SHIELD, g.me, g.me, Color(0xFF7FD1FF), now(), 900, 0))
+            Sound.play(Sound.Fx.CHARGE)
+            meCheer++
+            emote(true, "🛡️")
+            say(Who.SYS, "The Guard Charm blocked it! 🛡️")
+            wait(1100)
+            say(Who.FOE, listOf("A charm?! No fair!", "Blocked?!", "Grr… lucky charm…").random())
+        }
+
         is Act.Line -> say(act.who, act.text)
     }
     Unit
@@ -918,6 +1012,13 @@ private fun DrawScope.drawShot(s: Shot, k: Float) {
                 val o = Offset(p.x + cos(k * 9 + i * 2.1f) * 10 * d, p.y + sin(k * 9 + i * 2.1f) * 8 * d)
                 drawCircle(s.c, (12 + i * 5) * d * (0.6f + k * 0.7f), o, alpha = 0.32f * (1 - k * 0.5f))
             }
+        }
+        K.SHIELD -> {
+            val sc = if (k < 0.3f) k / 0.3f else 1f
+            val a = if (k > 0.75f) 1 - (k - 0.75f) / 0.25f else 1f
+            val rad = 58 * d * sc
+            drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.7f * a), s.c.copy(alpha = 0.28f * a), s.c.copy(alpha = 0.12f * a)), Offset(t.x - rad * 0.3f, t.y - rad * 0.3f), rad * 1.4f), rad, t)
+            drawCircle(Color(0xFFDFF6FF), rad, t, alpha = a, style = Stroke(3 * d))
         }
         K.FLAME -> for (i in 0 until 12) {
             val x = t.x + (r.nextFloat() - 0.5f) * 56 * d

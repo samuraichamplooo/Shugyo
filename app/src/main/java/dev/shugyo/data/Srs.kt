@@ -162,9 +162,11 @@ object Stats {
         return if (s.lastStudyDay >= t - 1) s.streak else 0
     }
 
-    fun award(xp: Int) {
-        if (xp <= 0) return
+    fun award(points: Int) {
+        if (points <= 0) return
+        val xp = if (Bag.current.teaLeft > 0) points * 2 else points
         gained.tryEmit(xp)
+        Bag.note(Bag.Ev.XP, xp)
         val before = level(Prefs.current.xp)
         val after = level(Prefs.current.xp + xp)
         if (after > before) levelUps.tryEmit(before to after)

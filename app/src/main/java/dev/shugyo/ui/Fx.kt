@@ -78,6 +78,7 @@ fun moodFor(r: Route): Mood = when (r) {
     Route.Build, Route.Browser -> Mood(Gold, Seal, "作")
     Route.Settings -> Mood(LearnColor, NotesColor, "設")
     Route.Partner -> Mood(Gold, BattleColor, "友")
+    Route.Shop -> Mood(Gold, Seal, "店")
     is Route.DeckHome -> Mood(Seal, LearnColor, "本")
     is Route.Learn -> Mood(LearnColor, NotesColor, "学")
     is Route.Lesson, is Route.Player -> Mood(LearnColor, Gold, "道")
@@ -219,6 +220,9 @@ object Fx {
         if (ok) {
             cheer++
             combo++
+            dev.shugyo.data.Bag.note(dev.shugyo.data.Bag.Ev.RIGHT)
+            dev.shugyo.data.Bag.rightAnswer()
+            if (combo == 5) dev.shugyo.data.Bag.note(dev.shugyo.data.Bag.Ev.STREAK5)
             if (spark) burst(at, if (combo >= 5) Gold else Good, big = combo >= 5 && combo % 5 == 0)
             if (combo >= 3) pop(if (combo % 5 == 0) "🔥 $combo in a row!" else "🔥 ×$combo", Seal, center = true)
             say(if (combo >= 5) streakLines.random() else rightLines.random())
@@ -264,6 +268,12 @@ fun FxLayer() {
     }
     LaunchedEffect(Unit) {
         dev.shugyo.data.Stats.gained.collect { xp -> Fx.pop("+$xp XP", Gold) }
+    }
+    LaunchedEffect(Unit) {
+        dev.shugyo.data.Bag.news.collect { msg ->
+            dev.shugyo.game.Sound.play(dev.shugyo.game.Sound.Fx.COIN)
+            Fx.pop(msg, Gold, center = true)
+        }
     }
     LaunchedEffect(Unit) {
         dev.shugyo.data.Stats.levelUps.collect { (from, to) ->

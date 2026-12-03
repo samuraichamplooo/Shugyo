@@ -1,5 +1,7 @@
 package dev.shugyo.ui
 
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.collectAsState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -67,6 +69,8 @@ class QState {
     var picked by mutableStateOf(setOf<Int>())
     var checked by mutableStateOf(false)
     var hint by mutableStateOf(false)
+    /** Choices a Smoke Bomb cleared away. */
+    var gone by mutableStateOf(setOf<Int>())
 }
 
 fun levelLabel(level: Int) = when (level) {
@@ -92,8 +96,9 @@ fun QuestionCard(q: Question, st: QState, onChecked: (Boolean) -> Unit) {
                 picked = i in st.picked,
                 checked = st.checked,
                 right = i in q.answer,
+                gone = i in st.gone && !st.checked,
             ) {
-                if (st.checked) return@ChoiceRow
+                if (st.checked || i in st.gone) return@ChoiceRow
                 st.picked = if (q.isMulti) {
                     if (i in st.picked) st.picked - i else st.picked + i
                 } else setOf(i)
@@ -111,9 +116,20 @@ fun QuestionCard(q: Question, st: QState, onChecked: (Boolean) -> Unit) {
             Spacer(Modifier.height(8.dp))
         }
         if (!st.checked) {
+            val bag by dev.shugyo.data.Bag.state.collectAsState()
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (q.hint.isNotBlank()) {
                     GhostButton("💡 Hint", { st.hint = true }, Modifier.weight(1f), enabled = !st.hint)
+                }
+                // A Smoke Bomb clears two wrong choices (one-answer questions with four or more choices).
+                if (!q.isMulti && q.choices.size >= 4 && st.gone.isEmpty() && bag.smoke > 0) {
+                    GhostButton("💨 ×${bag.smoke}", {
+                        if (dev.shugyo.data.Bag.use("smoke")) {
+                            st.gone = q.choices.indices.filter { it !in q.answer }.shuffled().take(2).toSet()
+                            st.picked = st.picked - st.gone
+                            dev.shugyo.game.Sound.play(dev.shugyo.game.Sound.Fx.CHARGE, 0.7f)
+                        }
+                    }, Modifier.weight(0.8f))
                 }
                 BigButton(
                     "Check", {
@@ -151,7 +167,7 @@ fun QuestionCard(q: Question, st: QState, onChecked: (Boolean) -> Unit) {
 }
 
 @Composable
-internal fun ChoiceRow(text: String, multi: Boolean, picked: Boolean, checked: Boolean, right: Boolean, onClick: () -> Unit) {
+internal fun ChoiceRow(text: String, multi: Boolean, picked: Boolean, checked: Boolean, right: Boolean, gone: Boolean = false, onClick: () -> Unit) {
     val (bgTarget, borderTarget) = when {
         checked && right -> GoodDeep to Good
         checked && picked -> BadDeep to Bad
@@ -190,6 +206,7 @@ internal fun ChoiceRow(text: String, multi: Boolean, picked: Boolean, checked: B
             }
             .popOn(popKey)
             .shakeOn(shakeKey)
+            .graphicsLayer { alpha = if (gone) 0.28f else 1f }
             .pressBounce(src, 0.02f)
             .clip(shape)
             .background(bg)
