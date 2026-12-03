@@ -85,7 +85,7 @@ fun CodexScreen(deckId: String) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text("#%03d".format(i + 1), color = Faint, fontSize = 11.sp)
-                    CreatureView(sp, Modifier.size(78.dp), silhouette = !seen, bob = friend)
+                    CreatureView(sp, Modifier.size(78.dp), silhouette = !seen, bob = friend, shiny = sp.key in dev.shugyo.data.Bag.state.collectAsState().value.shiny)
                     Text(
                         if (seen) sp.name else "???", color = if (friend) Paper else Soft, fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -114,7 +114,9 @@ fun CodexScreen(deckId: String) {
                         .verticalScroll(rememberScrollState()),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Box(contentAlignment = Alignment.Center) { CreatureView(sp, Modifier.size(140.dp), silhouette = !seen) }
+                    val shiny = sp.key in dev.shugyo.data.Bag.current.shiny
+                    Box(contentAlignment = Alignment.Center) { CreatureView(sp, Modifier.size(140.dp), silhouette = !seen, shiny = shiny) }
+                    if (shiny) Text("✨ Shiny! You caught the rare gold one.", color = Gold, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                     Text(
                         "#%03d ".format(i + 1) + (if (seen) sp.name else "???"),
                         color = Paper, fontWeight = FontWeight.Bold, fontSize = 20.sp,

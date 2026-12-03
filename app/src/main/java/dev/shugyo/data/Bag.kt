@@ -26,6 +26,8 @@ object Bag {
         val progress: Map<String, Int> = emptyMap(),
         val done: Set<String> = emptySet(),
         val bonus: Boolean = false,
+        /** Shiny creatures you've beaten or befriended (their species keys). */
+        val shiny: Set<String> = emptySet(),
     )
 
     /** Things you do that quests count. */
@@ -94,6 +96,7 @@ object Bag {
             }.toMap(),
             done = p.getStringSet("done", null)?.toSet() ?: emptySet(),
             bonus = p.getBoolean("bonus", false),
+            shiny = p.getStringSet("shiny", null)?.toSet() ?: emptySet(),
         )
         rollDay()
     }
@@ -115,6 +118,7 @@ object Bag {
             ?.putString("progress", s.progress.entries.joinToString(",") { "${it.key}:${it.value}" })
             ?.putStringSet("done", s.done)
             ?.putBoolean("bonus", s.bonus)
+            ?.putStringSet("shiny", s.shiny)
             ?.apply()
     }
 
@@ -198,6 +202,13 @@ object Bag {
     /** A right answer: counts down a Focus Tea. */
     fun rightAnswer() {
         if (current.teaLeft > 0) update { it.copy(teaLeft = it.teaLeft - 1) }
+    }
+
+    /** A shiny creature joins your collection. */
+    fun addShiny(key: String, name: String) {
+        if (sp == null || key in current.shiny) return
+        update { it.copy(shiny = it.shiny + key) }
+        news.tryEmit("✨ Shiny $name joined your Codex!")
     }
 
     fun buyTheme(t: Theme): Boolean {

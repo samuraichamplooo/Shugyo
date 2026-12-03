@@ -99,7 +99,8 @@ internal sealed interface Act {
         val special: Boolean, val spFrom: Int, val spTo: Int, val me: Int,
     ) : Act
     data class Miss(val meFrom: Int, val meTo: Int, val label: String, val term: String, val foe: Int, val sp: Int) : Act
-    data class NewFoe(val foe: Int, val me: Int, val sp: Int, val line: String) : Act
+    data class NewFoe(val foe: Int, val me: Int, val sp: Int, val line: String, val shiny: Boolean = false) : Act
+    data class Charge(val sp: Int, val text: String) : Act
     data class Revive(val me: Int, val foe: Int, val sp: Int) : Act
     data class Block(val me: Int, val foe: Int, val sp: Int) : Act
     data class Line(val who: Who, val text: String) : Act
@@ -143,6 +144,10 @@ class Bout(
     var sp by mutableIntStateOf(0)
         private set
     private var streak = 0
+    /** Ten right in a row: the next foe to step in is shiny. */
+    private var shinyNext = false
+    var foeShiny by mutableStateOf(false)
+        private set
     /** The special meter is full: the next right answer is the special move. */
     val specialReady get() = sp >= SP_MAX
     internal val acts = Channel<Act>(Channel.UNLIMITED)
@@ -155,6 +160,9 @@ class Bout(
     fun hit(to: Int, label: String = "", term: String = "", strong: Boolean = false) {
         val from = foeHp
         streak++
+        if (streak % 10 == 0 && !shinyNext) {
+            shinyNext = true
+        }
         val special = sp >= SP_MAX
         val spFrom = sp
         sp = if (special) 0 else (sp + 1).coerceAtMost(SP_MAX)
@@ -167,7 +175,9 @@ class Bout(
         }
         acts.trySend(Act.Hit(from, foeHp, label.ifEmpty { "−${from - foeHp}" }, term, level, special, spFrom, sp, myHp))
         if (special) dev.shugyo.data.Bag.note(dev.shugyo.data.Bag.Ev.SPECIAL)
+        if (streak % 10 == 0) acts.trySend(Act.Line(Who.SYS, "✨ $streak in a row! Something shimmers nearby…"))
         if (from > 0 && foeHp == 0) {
+            if (foeShiny) dev.shugyo.data.Bag.addShiny(foe.key, foe.name)
             if (befriends) {
                 dev.shugyo.data.Bag.note(dev.shugyo.data.Bag.Ev.BEFRIEND)
             } else {
@@ -198,7 +208,15 @@ class Bout(
         foeTitle = title
         foeMax = max.coerceAtLeast(1)
         foeHp = hp.coerceIn(0, foeMax)
-        acts.trySend(Act.NewFoe(foeHp, myHp, sp, line))
+        foeShiny = shinyNext
+        shinyNext = false
+        acts.trySend(Act.NewFoe(foeHp, myHp, sp, if (foeShiny) "✨ A shiny ${s.name} appeared!" else line, foeShiny))
+    }
+
+    /** Fills the special meter (a great explanation in Teach your partner). */
+    fun charge() {
+        sp = SP_MAX
+        acts.trySend(Act.Charge(sp, "⚡ ${me.first.name}'s special meter is full!"))
     }
 
     /** Changes the label on the foe's nameplate. */
@@ -461,7 +479,7 @@ fun BattleStage(bout: Bout, modifier: Modifier = Modifier, height: Dp = 220.dp) 
             ) {
                 CreatureView(
                     foe, Modifier.fillMaxSize(), stage = bout.foeStage, faceLeft = true,
-                    hitKey = s.foeHit, attackKey = s.foeAtk, cheerKey = s.foeCheer, fainted = s.foeDown,
+                    hitKey = s.foeHit, attackKey = s.foeAtk, cheerKey = s.foeCheer, fainted = s.foeDown, shiny = bout.foeShiny,
                 )
                 Emote(s.foeEmote, Modifier.align(Alignment.TopStart))
             }
@@ -789,6 +807,7 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
             shownMe = act.me
             shownSp = act.sp
             foeDown = false
+            if (act.shiny) Sound.play(Sound.Fx.LEVEL)
             if (lively) {
                 foeIn.snapTo(1f)
                 launch { foeIn.animateTo(0f, spring(dampingRatio = 0.6f, stiffness = 260f)) }
@@ -828,6 +847,14 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
             say(Who.SYS, "The Guard Charm blocked it! 🛡️")
             wait(1100)
             say(Who.FOE, listOf("A charm?! No fair!", "Blocked?!", "Grr… lucky charm…").random())
+        }
+
+        is Act.Charge -> {
+            shownSp = act.sp
+            Sound.play(Sound.Fx.CHARGE)
+            meCheer++
+            emote(true, "⚡")
+            say(Who.SYS, act.text)
         }
 
         is Act.Line -> say(act.who, act.text)

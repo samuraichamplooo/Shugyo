@@ -1,5 +1,10 @@
 package dev.shugyo.ui
 
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.graphics.Color
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.layout.offset
 import dev.shugyo.data.Trials
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
@@ -101,13 +106,17 @@ fun LearnScreen(deckId: String) {
                 if (section.isNotEmpty()) {
                     item(key = "h:$section") { SectionGate(deck, section, idxs, p) }
                 }
+                // The route: dojos zigzag down the page, joined by a dotted trail, to the section's Gatekeeper.
                 items(idxs, key = { deck.objectives[it].id }) { i ->
-                    Box(Modifier.enter(idxs.indexOf(i))) {
-                        DojoRow(deck, i, first = i == idxs.first(), next = next, done = deck.objectives[i].id in p.learned)
+                    val k = idxs.indexOf(i)
+                    val prev = if (k > 0) mapX(k - 1) else null
+                    val after = if (k < idxs.size - 1) mapX(k + 1) else if (section.isNotEmpty()) 0.5f else null
+                    Box(Modifier.enter(k)) {
+                        MapNode(deck, i, mapX(k), prev, after, next, p)
                     }
                 }
                 if (section.isNotEmpty()) {
-                    item(key = "t:$section") { TrialGate(deck, section, idxs.size) }
+                    item(key = "t:$section") { BossNode(deck, section, idxs.size, mapX(idxs.size - 1), idxs.all { deck.objectives[it].id in p.learned }) }
                 }
             }
         }
@@ -377,5 +386,178 @@ fun LessonScreen(deckId: String, index: Int) {
                 BigButton("Finish", { Nav.back() }, Modifier.weight(2f), color = Good, textColor = Ink)
             }
         }
+    }
+}
+
+
+// ================================================================ the journey map
+
+/** Where the k-th dojo of a section sits across the page: a snake, left to right and back. */
+private fun mapX(k: Int) = listOf(0.2f, 0.5f, 0.8f, 0.5f)[k % 4]
+
+private val NodeRow = 124.dp
+private val NodeSize = 64.dp
+
+/**
+ * Stars for a dojo: ★ its seal, ★ every one of its questions answered right at least once,
+ * ★ every one of its key terms befriended in flashcards.
+ */
+private fun stars(deck: dev.shugyo.data.Deck, o: dev.shugyo.data.Objective, p: dev.shugyo.data.Progress): Int {
+    var n = 0
+    if (o.id in p.learned) n++
+    val qs = deck.questionsFor(o)
+    if (qs.isNotEmpty() && qs.all { (p.qRight[it.id] ?: 0) > 0 }) n++
+    val ts = deck.termsFor(o)
+    if (ts.isNotEmpty() && ts.all { (p.cards["t:" + it.id]?.box ?: 0) >= dev.shugyo.data.Srs.MASTERED_BOX }) n++
+    return n
+}
+
+/** The dotted trail through a row: from the edge it shares with the row above, through the node, to the row below. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.trail(x: Float, prev: Float?, after: Float?, cy: Float, lit: Boolean, litAfter: Boolean) {
+    val w = size.width
+    val dash = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(10f * density, 9f * density))
+    fun seg(from: androidx.compose.ui.geometry.Offset, to: androidx.compose.ui.geometry.Offset, on: Boolean) {
+        val path = androidx.compose.ui.graphics.Path().apply {
+            moveTo(from.x, from.y)
+            quadraticBezierTo(to.x, from.y + (to.y - from.y) * 0.15f, to.x, to.y)
+        }
+        drawPath(path, if (on) Gold.copy(alpha = 0.85f) else Line, style = androidx.compose.ui.graphics.drawscope.Stroke(5f * density, pathEffect = dash, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+    }
+    if (prev != null) seg(androidx.compose.ui.geometry.Offset(w * (prev + x) / 2, 0f), androidx.compose.ui.geometry.Offset(w * x, cy), lit)
+    if (after != null) seg(androidx.compose.ui.geometry.Offset(w * x, cy), androidx.compose.ui.geometry.Offset(w * (x + after) / 2, size.height), litAfter)
+}
+
+/** One dojo on the map: its disc (seal, number, or your partner waiting at the next one), stars and outcome. */
+@Composable
+private fun MapNode(deck: dev.shugyo.data.Deck, i: Int, x: Float, prev: Float?, after: Float?, next: Int, p: dev.shugyo.data.Progress) {
+    val o = deck.objectives[i]
+    val el = dev.shugyo.game.Creatures.dojoElement(o)
+    val label = deck.outcomeLabel(o)
+    val done = o.id in p.learned
+    val here = i == next
+    val star = stars(deck, o, p)
+    val partner = remember { if (dev.shugyo.game.Creatures.hasPartner()) dev.shugyo.game.Creatures.partner() else null }
+    val pulse by androidx.compose.animation.core.rememberInfiniteTransition(label = "node").animateFloat(
+        0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1600)), label = "pulse",
+    )
+    androidx.compose.foundation.layout.BoxWithConstraints(
+        Modifier
+            .fillMaxWidth()
+            .height(NodeRow),
+    ) {
+        val w = maxWidth
+        val cy = NodeRow / 2
+        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+            trail(x, prev, after, cy.toPx(), done || here, done)
+        }
+        // The disc.
+        val left = w * x - NodeSize / 2
+        Box(
+            Modifier
+                .offset(x = left, y = cy - NodeSize / 2)
+                .size(NodeSize)
+                .drawBehind {
+                    if (here) {
+                        drawCircle(Gold.copy(alpha = 0.45f * (1 - pulse)), size.width / 2 + 14.dp.toPx() * pulse)
+                    }
+                }
+                .clip(androidx.compose.foundation.shape.CircleShape)
+                .background(if (done) Seal else if (here) Gold else el.dark)
+                .border(3.dp, Color.White.copy(alpha = if (here || done) 0.95f else 0.35f), androidx.compose.foundation.shape.CircleShape)
+                .clickable { Nav.go(Route.Player(deck.id, i)) },
+            contentAlignment = Alignment.Center,
+        ) {
+            when {
+                here && partner != null -> dev.shugyo.game.CreatureView(partner.first, Modifier.size(54.dp), stage = partner.second)
+                done -> Text("修", color = Paper, fontFamily = Mincho, fontWeight = FontWeight.Bold, fontSize = 26.sp)
+                else -> Text(label.substringAfter("· ", "").ifEmpty { "${i + 1}" }, color = Paper, fontWeight = FontWeight.Black, fontSize = 20.sp)
+            }
+        }
+        // Stars under the disc.
+        Row(
+            Modifier
+                .offset(x = left + 2.dp, y = cy + NodeSize / 2 + 2.dp)
+                .width(NodeSize),
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            repeat(3) { k -> Text("★", color = if (k < star) Gold else Line, fontSize = 13.sp) }
+        }
+        // The outcome, on the roomier side.
+        val rightSide = x <= 0.5f
+        val textStart = if (rightSide) left + NodeSize + 12.dp else 8.dp
+        val textWidth = if (rightSide) w - textStart - 8.dp else left - 20.dp
+        Column(
+            Modifier
+                .offset(x = textStart, y = cy - 34.dp)
+                .width(textWidth)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable { Nav.go(Route.Player(deck.id, i)) }
+                .padding(4.dp),
+            horizontalAlignment = if (rightSide) Alignment.Start else Alignment.End,
+        ) {
+            Text(
+                (if (label.isNotEmpty()) "Outcome $label" else "Dojo ${i + 1}") + " " + el.emoji,
+                color = el.main, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+            )
+            Text(
+                o.text, color = Paper, fontSize = 13.sp, lineHeight = 16.sp, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                textAlign = if (rightSide) androidx.compose.ui.text.style.TextAlign.Start else androidx.compose.ui.text.style.TextAlign.End,
+            )
+            Text(
+                when {
+                    done -> "Seal earned"
+                    here -> "▶ Up next"
+                    o.lesson.isEmpty() -> "Lesson coming"
+                    else -> "${o.lesson.size} steps"
+                },
+                color = if (done) Good else if (here) Gold else Faint, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
+/** The section's Gatekeeper at the end of the trail: tap to take the Section Trial. */
+@Composable
+private fun BossNode(deck: dev.shugyo.data.Deck, section: String, outcomes: Int, from: Float, ready: Boolean) {
+    val best = Trials.best(deck.id, section)
+    val cleared = best?.cleared == true
+    val first = deck.objectives.firstOrNull { it.section == section }
+    val keeper = remember(deck.id, section) { dev.shugyo.game.Creatures.forKey(deck, "gate:$section", first?.id.orEmpty()) }
+    val terms = deck.objectives.filter { it.section == section }.flatMap { deck.termsFor(it) }.distinctBy { it.id }.size
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(110.dp),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                trail(0.5f, from, null, size.height - 46.dp.toPx(), ready || cleared, false)
+            }
+            Box(
+                Modifier
+                    .size(92.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(if (cleared) GoodDeep else BattleColor.copy(alpha = 0.35f))
+                    .border(4.dp, if (cleared) Good else BattleColor, androidx.compose.foundation.shape.CircleShape)
+                    .clickable { Nav.go(Route.Trial(deck.id, section)) },
+                contentAlignment = Alignment.Center,
+            ) {
+                dev.shugyo.game.CreatureView(keeper, Modifier.size(74.dp), stage = 2, faceLeft = true, fainted = false)
+                if (cleared) Text("🏅", fontSize = 22.sp, modifier = Modifier.align(Alignment.TopEnd))
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text("⚔️ ${section.substringBefore(' ')} Section Trial", color = Paper, fontWeight = FontWeight.Bold)
+        Text(
+            when {
+                best == null -> "The Gatekeeper waits · $terms key terms, $outcomes outcomes"
+                best.cleared -> "Cleared · best ${best.percent}%"
+                best.percent >= 0 -> "Best ${best.percent}% · clear at ${Trials.CLEAR}%"
+                else -> "${Trials.lengths[best.checkLength.coerceIn(0, Trials.FULL)]} check ${best.check}% · the seal needs the Full trial"
+            },
+            color = if (cleared) Good else Gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(Modifier.height(14.dp))
     }
 }

@@ -1,5 +1,6 @@
 package dev.shugyo.ui
 
+import kotlinx.coroutines.launch
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.AnimatedVisibility
@@ -72,6 +73,8 @@ private sealed interface Page {
     data object Words : Page
     /** Answer the learning outcome yourself, then reveal the model answer. */
     data object Answer : Page
+    /** Explain it to your partner in your own words; a good explanation charges the special move. */
+    data object Teach : Page
     data class Check(val i: Int) : Page
     data object Done : Page
 }
@@ -107,6 +110,7 @@ fun LessonPlayer(deckId: String, index: Int) {
             beats.indices.forEach { add(Page.Step(it)) }
             if (terms.isNotEmpty()) add(Page.Words)
             if (o.answer.isNotBlank()) add(Page.Answer)
+            if (questions.isNotEmpty()) add(Page.Teach)
             questions.indices.forEach { add(Page.Check(it)) }
             add(Page.Done)
         }
@@ -205,6 +209,7 @@ fun LessonPlayer(deckId: String, index: Int) {
                 when (val pg = pages[shown.coerceIn(0, pages.size - 1)]) {
                     Page.Intro -> Intro(o, deck.outcomeLabel(o), sensei, beats.size, questions.size)
                     Page.Answer -> OutcomeAnswer(o, deck.outcomeLabel(o))
+                    Page.Teach -> TeachCard(deck, o, bout)
                     is Page.Step -> StepCard(deck, sensei, beats[pg.i], pg.i, beats.size) { explaining = beats[pg.i] }
                     Page.Words -> {
                         Text("Key words for this one", style = MaterialTheme.typography.titleLarge, color = Paper)
@@ -286,6 +291,7 @@ fun LessonPlayer(deckId: String, index: Int) {
                     when {
                         isCheck && !checked -> "Answer to continue"
                         current == Page.Intro -> "Let's go →"
+                        current == Page.Teach -> "On to the spar →"
                         else -> "Next →"
                     },
                     { page++ },
@@ -466,4 +472,104 @@ private fun DoneCard(o: Objective, sensei: Species, passed: Boolean, right: Int,
         )
     }
     Spacer(Modifier.width(1.dp))
+}
+
+
+/**
+ * Teach your partner: explain the outcome in your own words. Explaining is one of the best ways to make
+ * something stick. The AI grades it against the lesson and the book; a good one (3 of 4 or better)
+ * fills the special meter for the Sensei's spar.
+ */
+@Composable
+private fun TeachCard(deck: dev.shugyo.data.Deck, o: dev.shugyo.data.Objective, bout: Bout) {
+    val me = bout.me
+    var text by remember(o.id) { mutableStateOf("") }
+    var busy by remember(o.id) { mutableStateOf(false) }
+    var grade by remember(o.id) { mutableStateOf<dev.shugyo.data.WrittenGrade?>(null) }
+    var error by remember(o.id) { mutableStateOf("") }
+    var charged by remember(o.id) { mutableStateOf(false) }
+    var cheer by remember(o.id) { mutableIntStateOf(0) }
+    var puzzled by remember(o.id) { mutableIntStateOf(0) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val g = grade
+    Text("🎓 Teach ${me.first.name}", style = MaterialTheme.typography.titleLarge, color = Paper)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        CreatureView(me.first, Modifier.size(88.dp), stage = me.second, cheerKey = cheer, hitKey = puzzled)
+        Spacer(Modifier.width(10.dp))
+        Box(
+            Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp))
+                .background(Paper)
+                .padding(12.dp),
+        ) {
+            Text(
+                when {
+                    busy -> "Hmm, let me think about that…"
+                    g == null -> "Teach me! In your own words: ${o.text}"
+                    g.score >= 3 -> "I get it now! ✨ " + (g.good.firstOrNull()?.let { "Especially: $it" } ?: "")
+                    else -> "I'm still fuzzy on this: " + (g.missing.firstOrNull() ?: g.wrong.firstOrNull() ?: "can you say more?")
+                },
+                color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+            )
+        }
+    }
+    Text(
+        "Explain it like you're teaching a friend. Explaining is one of the best ways to make it stick. " +
+            "A good explanation fills ${me.first.name}'s special meter for the spar. Optional: you can skip it.",
+        color = Faint, fontSize = 13.sp,
+    )
+    androidx.compose.material3.OutlinedTextField(
+        value = text,
+        onValueChange = { if (!busy) text = it },
+        modifier = Modifier.fillMaxWidth(),
+        minLines = 5,
+        placeholder = { Text("Type or use your keyboard's mic…", color = Faint) },
+        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+            focusedTextColor = Paper, unfocusedTextColor = Paper, focusedBorderColor = LearnColor, unfocusedBorderColor = Line, cursorColor = LearnColor,
+        ),
+    )
+    if (error.isNotEmpty()) Text(error, color = Bad, fontSize = 13.sp)
+    if (g != null) {
+        InkCard(Modifier.fillMaxWidth(), color = if (g.score >= 3) GoodDeep else CardHigh) {
+            Text("★".repeat(g.score.coerceIn(0, 4)) + "☆".repeat((4 - g.score).coerceIn(0, 4)) + "  " + g.verdict, color = if (g.score >= 3) Good else Gold, fontWeight = FontWeight.Bold)
+            g.good.forEach { Text("✓ $it", color = Good, fontSize = 13.sp) }
+            g.missing.forEach { Text("＋ $it", color = Gold, fontSize = 13.sp) }
+            g.wrong.forEach { Text("✗ $it", color = Bad, fontSize = 13.sp) }
+            if (charged) {
+                Spacer(Modifier.height(6.dp))
+                Text("⚡ Special meter charged for the spar!", color = Gold, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            }
+        }
+    }
+    BigButton(
+        if (busy) "${me.first.name} is thinking…" else if (g == null) "🎓 Teach" else "🎓 Teach again",
+        {
+            busy = true
+            error = ""
+            scope.launch {
+                try {
+                    val r = dev.shugyo.data.Exam.gradeWritten(dev.shugyo.data.WrittenItem(deck.id, o.id, "Explain: " + o.text), text.trim())
+                    grade = r
+                    if (r.score >= 3) {
+                        cheer++
+                        dev.shugyo.game.Sound.play(dev.shugyo.game.Sound.Fx.WIN)
+                        Fx.burst(null, Gold, big = true)
+                        if (!charged) {
+                            charged = true
+                            bout.charge()
+                            Stats.award(20)
+                        }
+                    } else {
+                        puzzled++
+                        dev.shugyo.game.Sound.play(dev.shugyo.game.Sound.Fx.WRONG, 0.6f)
+                    }
+                } catch (e: Exception) {
+                    error = "Couldn't reach the AI right now (${e.message ?: "no connection"}). You can skip this and come back."
+                }
+                busy = false
+            }
+        },
+        Modifier.fillMaxWidth(), color = LearnColor, textColor = Ink, enabled = !busy && text.trim().length >= 15,
+    )
 }

@@ -65,6 +65,7 @@ fun CreatureView(
     fainted: Boolean = false,
     bob: Boolean = true,
     cheerKey: Int = 0,
+    shiny: Boolean = false,
 ) {
     val lively = bob && !silhouette && Motion.lively
     val life = if (lively) rememberLife(cheerKey, hitKey) else null
@@ -89,6 +90,7 @@ fun CreatureView(
 
     Canvas(
         modifier.graphicsLayer {
+            if (shiny) compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
             val w = size.width
             val hop = life?.hop?.value ?: 0f
             val squash = life?.squash?.value ?: 0f
@@ -116,6 +118,18 @@ fun CreatureView(
             withTransform({ scale(-1f, 1f, center) }) { draw() }
         } else {
             draw()
+        }
+        if (shiny && !silhouette) {
+            // Gold over the creature itself, and a few twinkles around it.
+            drawRect(Color(0xFFFFD84D).copy(alpha = 0.42f), blendMode = androidx.compose.ui.graphics.BlendMode.SrcAtop)
+            val tw = life?.twinkle?.value ?: 1f
+            for ((i, at) in listOf(Offset(0.14f, 0.22f), Offset(0.86f, 0.3f), Offset(0.78f, 0.82f)).withIndex()) {
+                val a = if (i % 2 == 0) tw else 1 - tw
+                val c = Offset(at.x * size.width, at.y * size.height)
+                val r = size.width * 0.07f * (0.6f + 0.4f * a)
+                drawLine(Color(0xFFFFF3B0), Offset(c.x - r, c.y), Offset(c.x + r, c.y), size.width * 0.018f, alpha = 0.4f + 0.6f * a)
+                drawLine(Color(0xFFFFF3B0), Offset(c.x, c.y - r), Offset(c.x, c.y + r), size.width * 0.018f, alpha = 0.4f + 0.6f * a)
+            }
         }
     }
 }
