@@ -1,5 +1,6 @@
 package dev.shugyo.ui
 
+import dev.shugyo.game.Creatures
 import dev.shugyo.data.shuffledChoices
 
 import androidx.compose.foundation.background
@@ -142,12 +143,28 @@ fun QuizScreen(deckId: String, objectiveId: String, missedOnly: Boolean) {
         return
     }
     val st = states.getOrPut(q.id) { QState() }
+    // Each question's key term sends out its creature; three hits befriend it, and the next one steps in.
+    fun foeFor(x: Question) = deck.term(x.term)?.let { Creatures.forTerm(deck, it) } ?: Creatures.forKey(deck, "wild:" + x.objective, x.objective)
+    val bout = remember(round) {
+        Bout(if (Creatures.hasPartner()) Creatures.partner() else null, foeFor(questions.first()), 1, "", 30, 50, FoeKind.WILD)
+    }
+    LaunchedEffect(round) { bout.intro() }
+    fun next() {
+        if (bout.myHp == 0) {
+            bout.revive()
+            bout.say(Who.SYS, "${bout.me.first.name} ate an onigiri! 🍙 Back to full HP.")
+        } else if (bout.foeHp == 0) {
+            questions.getOrNull(index + 1)?.let { bout.newFoe(foeFor(it), 30) }
+        }
+        index++
+    }
     val listState = rememberLazyListState()
     LaunchedEffect(index) { listState.scrollToItem(0) }
     val right = results.values.count { it }
 
     Screen("Question ${index + 1} of ${questions.size}", subtitle = "$right right · +$xp XP", buddy = true) {
         Bar((index + 1f) / questions.size, QuizColor, height = 4.dp, modifier = Modifier.padding(horizontal = 16.dp))
+        BattleStage(bout, Modifier.padding(top = 6.dp), height = 204.dp)
         LazyColumn(
             Modifier.weight(1f),
             state = listState,
@@ -156,6 +173,9 @@ fun QuizScreen(deckId: String, objectiveId: String, missedOnly: Boolean) {
             item(key = q.id) {
                 QuestionCard(q, st) { ok ->
                     results[q.id] = ok
+                    val term = deck.term(q.term)?.term.orEmpty()
+                    if (ok) bout.hit((bout.foeHp - if (bout.specialReady) 20 else 10).coerceAtLeast(0), term = term, strong = q.level >= 3)
+                    else bout.miss((bout.myHp - 10).coerceAtLeast(0), term = term)
                     if (ok) p.qRight[q.id] = (p.qRight[q.id] ?: 0) + 1 else p.qWrong[q.id] = (p.qWrong[q.id] ?: 0) + 1
                     Store.progressChanged(deck.id)
                     val gained = if (ok) 10 else 3
@@ -187,7 +207,7 @@ fun QuizScreen(deckId: String, objectiveId: String, missedOnly: Boolean) {
         ) {
             GhostButton("← Back", { index-- }, Modifier.weight(1f), enabled = index > 0)
             if (index < questions.size - 1) {
-                BigButton(if (st.checked) "Next →" else "Skip →", { index++ }, Modifier.weight(2f))
+                BigButton(if (st.checked) "Next →" else "Skip →", { next() }, Modifier.weight(2f))
             } else {
                 BigButton("Finish", { finished = true }, Modifier.weight(2f), color = Good, textColor = Ink)
             }

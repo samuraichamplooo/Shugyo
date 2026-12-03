@@ -1,5 +1,6 @@
 package dev.shugyo.ui
 
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.FastOutLinearInEasing
@@ -104,6 +105,13 @@ fun TrialScreen(deckId: String, section: String) {
     var termCount by remember(section) { mutableIntStateOf(0) }
     var saved by remember(section) { mutableStateOf(false) }
     val best = remember(section, saved) { Trials.best(deck.id, section) }
+    var runId by remember(section) { mutableIntStateOf(0) }
+    // The Gatekeeper's HP is the whole section; yours is the misses you can make and still earn the seal.
+    val bout = remember(section, runId) {
+        val need = (unique * 8 + 9) / 10
+        Bout(partner, keeper, 2, "Gatekeeper · $number", unique * 10, (unique - need + 1) * 10, FoeKind.GATEKEEPER)
+    }
+    LaunchedEffect(runId) { if (runId > 0) bout.intro() }
 
     val settings = Prefs.settings.collectAsState().value
     val style = settings.trialStyle
@@ -122,6 +130,7 @@ fun TrialScreen(deckId: String, section: String) {
         hurt = 0
         saved = false
         started = true
+        runId++
     }
 
     fun answered(item: TrialItem, ok: Boolean) {
@@ -131,10 +140,16 @@ fun TrialScreen(deckId: String, section: String) {
             if (ok) p.qRight[id] = (p.qRight[id] ?: 0) + 1 else p.qWrong[id] = (p.qWrong[id] ?: 0) + 1
             Store.progressChanged(deck.id)
         }
+        val term = when (item) {
+            is TrialItem.Recall -> item.r.term.term
+            is TrialItem.Ask -> deck.term(item.q.term)?.term.orEmpty()
+        }
         if (ok) {
             mastered[item.key] = true
             hits++
+            bout.hit((unique - mastered.size) * 10, "−10", term)
         } else {
+            bout.miss((bout.myHp - 10).coerceAtLeast(0), "−10", term)
             hurt++
             // It comes back at the end: a question with its choices reshuffled, a key term in a harder format.
             queue.add(
@@ -156,8 +171,8 @@ fun TrialScreen(deckId: String, section: String) {
     val hp by animateFloatAsState(if (unique == 0) 1f else 1f - mastered.size.toFloat() / unique, tween(500), label = "hp")
 
     Screen("Section Trial · $number", subtitle = section.substringAfter(' ')) {
-        // The duel.
-        Row(
+        // The duel: the battle stage while the trial runs.
+        if (started && !done) BattleStage(bout, height = 204.dp) else Row(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 6.dp),

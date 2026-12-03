@@ -40,9 +40,13 @@ class ExamSession(
     val written: List<WrittenItem>,
     /** 0 = untimed. */
     val seconds: Int,
+    /** A boss battle: each answer locks in and lands as a hit (or a counter) right away. */
+    val battle: Boolean = false,
 ) {
     val startedAt = System.currentTimeMillis()
     val picked = mutableStateMapOf<Int, Set<Int>>()
+    /** Battle mode: questions already answered (locked in). */
+    val locked = mutableStateMapOf<Int, Boolean>()
     val flagged = mutableStateMapOf<Int, Boolean>()
     val answers = mutableStateMapOf<Int, String>()
     val grades = mutableStateMapOf<Int, WrittenGrade>()
@@ -65,6 +69,17 @@ class ExamSession(
         val end = (if (finished) finishedAt else now)
         return (seconds - ((end - startedAt) / 1000).toInt()).coerceAtLeast(0)
     }
+
+    // The battle's HP is the pass mark: the Shihan falls on the right answer that makes 80% certain, and your
+    // partner falls on the miss that makes 80% impossible.
+    /** Right answers needed to pass (the fewest that make [percent] reach the pass mark). */
+    val need get() = (0..total).firstOrNull { r -> (r * 100 + total / 2) / total.coerceAtLeast(1) >= Exam.PASS } ?: total
+    val lockedRight get() = locked.keys.count { isRight(it) }
+    val lockedWrong get() = locked.keys.count { !isRight(it) }
+    val bossMax get() = need.coerceAtLeast(1) * 10
+    val bossHp get() = (bossMax - lockedRight * 10).coerceAtLeast(0)
+    val partnerMax get() = (total - need + 1).coerceAtLeast(1) * 10
+    val partnerHp get() = (partnerMax - lockedWrong * 10).coerceAtLeast(0)
 
     val usedSeconds get() = (((if (finished) finishedAt else System.currentTimeMillis()) - startedAt) / 1000).toInt()
 }

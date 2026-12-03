@@ -130,6 +130,7 @@ fun ExamSetupScreen(deckId: String) {
     var weakFirst by remember { mutableStateOf(false) }
     var trueFalse by remember { mutableStateOf(false) }
     var written by remember { mutableStateOf(false) }
+    var battle by remember { mutableStateOf(dev.shugyo.data.Prefs.current.examBattle) }
     val chosen = decks.filter { it.id in selected }
     val pool = chosen.sumOf { d -> d.questions.count { trueFalse || it.type != dev.shugyo.data.QType.TF } }
     val history = remember(deck.id, Exam.current?.finished) { Exam.history().filter { r -> r.deckIds.any { id -> decks.any { it.id == id } } }.reversed() }
@@ -151,8 +152,13 @@ fun ExamSetupScreen(deckId: String) {
                     Spacer(Modifier.height(8.dp))
                     Text("${boss.name} guards this dojo", color = Paper, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                     Text(
-                        "Score ${Exam.PASS}% or more to defeat them. It works like the real test: multiple choice, no hints, " +
-                            "and no answers until you hand it in.",
+                        if (battle) {
+                            "Score ${Exam.PASS}% or more to defeat them. Every answer is an attack: right answers hit the Shihan, " +
+                                "misses let them strike back. Their HP is your pass mark."
+                        } else {
+                            "Score ${Exam.PASS}% or more to defeat them. It works like the real test: multiple choice, no hints, " +
+                                "and no answers until you hand it in."
+                        },
                         color = Soft, fontSize = 14.sp,
                     )
                     Exam.best(deck.id)?.let { b ->
@@ -199,6 +205,29 @@ fun ExamSetupScreen(deckId: String) {
                 }
             }
 
+            item { SectionLabel("Style") }
+            item {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("⚔️ Boss battle", battle) {
+                        battle = true
+                        dev.shugyo.data.Prefs.update { it.copy(examBattle = true) }
+                    }
+                    Chip("📝 Real test", !battle) {
+                        battle = false
+                        dev.shugyo.data.Prefs.update { it.copy(examBattle = false) }
+                    }
+                }
+            }
+            item {
+                Text(
+                    if (battle) {
+                        "See right or wrong after each answer, with the explanation. Answers lock in, and the HP bars track whether you're on course for ${Exam.PASS}%."
+                    } else {
+                        "Like the real thing: go back and change answers, flag ones to check, and see your score and the battle when you hand it in."
+                    },
+                    color = Faint, fontSize = 13.sp,
+                )
+            }
             item { SectionLabel("Length") }
             item {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -234,7 +263,7 @@ fun ExamSetupScreen(deckId: String) {
                 Spacer(Modifier.height(6.dp))
                 val n = if (count <= 0) pool else minOf(count, pool)
                 BigButton(
-                    "⚔️ Enter the exam hall ($n questions)",
+                    if (battle) "⚔️ Challenge ${boss.name} ($n questions)" else "📝 Start the exam ($n questions)",
                     {
                         val items = Exam.pick(chosen, count, weakFirst, trueFalse)
                         val wr = if (written) Exam.written(chosen, 3) else emptyList()
@@ -247,6 +276,7 @@ fun ExamSetupScreen(deckId: String) {
                             chosen.map { it.id },
                             if (chosen.size == 1) chosen[0].title else "${chosen.size} sets",
                             items, wr, if (secs > 0) secs + wr.size * 180 else 0,
+                            battle = battle,
                         )
                         Nav.go(Route.Exam)
                     },
@@ -309,7 +339,9 @@ fun ExamScreen() {
     var confirm by remember { mutableStateOf(false) }
     val left = s.left(now)
 
-    Screen(
+    if (s.battle && s.at < s.items.size) {
+        BattleExam(s, left, onHandIn = { confirm = true })
+    } else Screen(
         "Exam", subtitle = s.title,
         actions = {
             if (s.seconds > 0) {
@@ -319,7 +351,7 @@ fun ExamScreen() {
                     modifier = Modifier.padding(end = 6.dp),
                 )
             }
-            TextButton(onClick = { grid = true }) { Text("☰ ${s.answered}/${s.total}", color = ExamColor) }
+            if (!s.battle) TextButton(onClick = { grid = true }) { Text("☰ ${s.answered}/${s.total}", color = ExamColor) }
         },
     ) {
         Bar(if (s.total == 0) 0f else s.answered.toFloat() / s.total, ExamColor, Modifier.padding(horizontal = 16.dp), height = 5.dp)
@@ -354,8 +386,10 @@ fun ExamScreen() {
                 .padding(12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            GhostButton("←", { if (s.at > 0) s.at-- }, Modifier.weight(1f), enabled = s.at > 0)
-            val onQuestion = s.at < s.items.size
+            // In a battle, answers are locked in: back only goes as far as the first written question.
+            val firstPage = if (s.battle) s.items.size else 0
+            GhostButton("←", { if (s.at > firstPage) s.at-- }, Modifier.weight(1f), enabled = s.at > firstPage)
+            val onQuestion = s.at < s.items.size && !s.battle
             if (onQuestion) {
                 val flagged = s.flagged[s.at] == true
                 GhostButton(if (flagged) "🚩" else "⚑", { s.flagged[s.at] = !flagged }, Modifier.weight(1f), color = if (flagged) Gold else Paper)
@@ -423,6 +457,7 @@ fun ExamScreen() {
                     buildString {
                         append("You've answered ${s.answered} of ${s.total}.")
                         if (blank > 0) append(" $blank unanswered count as wrong.")
+                        if (s.battle && s.at < s.items.size) append(" The battle ends here.")
                         if (flags > 0) append(" $flags flagged for review.")
                     },
                     color = Soft,
@@ -431,6 +466,137 @@ fun ExamScreen() {
             confirmButton = { TextButton(onClick = { confirm = false; handIn() }) { Text("Hand it in", color = Good) } },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Keep going", color = Paper) } },
         )
+    }
+}
+
+/**
+ * A battle exam question: your partner and the Shihan above, the question below. Answer, then attack:
+ * right lands a hit, wrong lets the Shihan counter, and the explanation shows either way.
+ */
+@Composable
+private fun BattleExam(s: ExamSession, left: Int, onHandIn: () -> Unit) {
+    val deck = remember(s) { Store.deck(s.deckIds.first()) }
+    val partner = remember { if (Creatures.hasPartner()) Creatures.partner() else null }
+    val bout = remember(s) {
+        val boss = deck?.let { shihan(it) } ?: Creatures.starters[3].species
+        Bout(partner, boss, 3, "Shihan", s.bossHp, s.partnerHp, FoeKind.SHIHAN, s.bossMax, s.partnerMax)
+    }
+    LaunchedEffect(bout) {
+        if (s.locked.isEmpty()) bout.intro() else bout.say(Who.SYS, "The battle goes on! ${s.lockedRight} of ${s.need} hits landed.")
+    }
+    val i = s.at
+    val q = s.items[i].q
+    val picked = s.picked[i].orEmpty()
+    val locked = s.locked[i] == true
+    val last = i >= s.items.size - 1
+
+    fun attack() {
+        if (picked.isEmpty() || locked) return
+        s.locked[i] = true
+        val ok = s.isRight(i)
+        Fx.answer(ok, spark = false)
+        val term = Store.deck(s.items[i].deckId)?.term(q.term)?.term.orEmpty()
+        if (ok) bout.hit(s.bossHp, "−10", term, strong = q.level >= 3) else bout.miss(s.partnerHp, "−10", term)
+    }
+
+    Screen(
+        "⚔️ Exam battle", subtitle = s.title,
+        actions = {
+            if (s.seconds > 0) {
+                Text("⏱ ${clock(left)}", color = if (left < 120) Bad else Paper, fontWeight = FontWeight.Bold, modifier = Modifier.padding(end = 6.dp))
+            }
+            Text("${i + 1}/${s.total}", color = ExamColor, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(end = 8.dp))
+        },
+    ) {
+        BattleStage(bout)
+        Text(
+            "${s.lockedRight}/${s.need} hits to pass" + if (Fx.combo >= 2) " · 🔥 ×${Fx.combo}" else "",
+            color = Faint, fontSize = 12.sp,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        AnimatedContent(
+            targetState = i,
+            transitionSpec = {
+                (slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { it / 8 } + fadeIn(tween(200, delayMillis = 80)))
+                    .togetherWith(slideOutHorizontally(tween(280, easing = FastOutSlowInEasing)) { -it / 8 } + fadeOut(tween(80)))
+                    .using(SizeTransform(clip = false))
+            },
+            modifier = Modifier.weight(1f),
+            label = "battleq",
+        ) { k ->
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) { BattleQuestion(s, k) }
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(Card)
+                .navigationBarsPadding()
+                .padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            GhostButton("Hand in", onHandIn, Modifier.weight(1f))
+            when {
+                !locked -> BigButton("⚔️ Attack", { attack() }, Modifier.weight(2.2f), color = BattleColor, textColor = Ink, enabled = picked.isNotEmpty())
+                !last -> BigButton("Next →", { s.at++ }, Modifier.weight(2.2f), color = ExamColor, textColor = Ink)
+                s.written.isNotEmpty() -> BigButton("✍️ Written part →", { s.at++ }, Modifier.weight(2.2f), color = LearnColor, textColor = Ink)
+                else -> BigButton("🏁 End the battle", {
+                    s.finishedAt = System.currentTimeMillis()
+                    s.finished = true
+                    Nav.replace(Route.ExamResults)
+                }, Modifier.weight(2.2f), color = Good, textColor = Ink)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BattleQuestion(s: ExamSession, i: Int) {
+    val item = s.items[i]
+    val q = item.q
+    val picked = s.picked[i].orEmpty()
+    val locked = s.locked[i] == true
+    InkCard(Modifier.fillMaxWidth()) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Pill("Question ${i + 1} of ${s.total}", ExamColor)
+            if (q.isMulti) Pill(q.typeLabel, QuizColor)
+        }
+        Spacer(Modifier.height(12.dp))
+        RichText(q.prompt, color = Paper, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium))
+        Spacer(Modifier.height(12.dp))
+        q.choices.forEachIndexed { c, text ->
+            ChoiceRow(text = text, multi = q.isMulti, picked = c in picked, checked = locked, right = c in q.answer) {
+                if (!locked) s.picked[i] = if (q.isMulti) (if (c in picked) picked - c else picked + c) else setOf(c)
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+        if (locked) {
+            val ok = s.isRight(i)
+            Column(
+                Modifier
+                    .enter()
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (ok) GoodDeep else BadDeep)
+                    .padding(14.dp),
+            ) {
+                Text(if (ok) "✓ A clean hit!" else "✗ Not quite", color = if (ok) Good else Bad, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                if (!ok) {
+                    Text(
+                        "Answer: " + q.answer.mapNotNull { q.choices.getOrNull(it) }.joinToString(" · "),
+                        color = Paper, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                if (q.explain.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    RichText(q.explain, color = Soft, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
     }
 }
 

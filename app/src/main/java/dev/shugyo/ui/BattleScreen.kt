@@ -210,9 +210,11 @@ private fun Battle(
     val states = remember(round) { HashMap<String, QState>() }
 
     val (enemyTermId, enemy) = enemies[enemyNo % enemies.size]
+    val bout = remember(round) { Bout(partner to stage, enemies[0].second, 1, "", 100, maxHp, FoeKind.WILD) }
+    LaunchedEffect(round) { bout.intro() }
     LaunchedEffect(enemyNo, round) {
         if (enemyTermId.isNotEmpty() && p.seen.add(enemyTermId)) Store.progressChanged(deckId)
-        log = "A wild ${enemy.name} appeared! ${enemy.element.emoji}"
+        if (enemyNo > 0) bout.newFoe(enemy, 100)
     }
 
     if (finished) {
@@ -228,61 +230,7 @@ private fun Battle(
     LaunchedEffect(index) { listState.scrollToItem(0) }
 
     Screen("Battle Dojo", subtitle = "Turn ${index + 1} of ${questions.size} · $befriended befriended · +$xp XP") {
-        // The arena.
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(236.dp)
-                .padding(horizontal = 12.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(Brush.verticalGradient(listOf(enemy.element.dark.copy(alpha = 0.45f), Card, partner.element.dark.copy(alpha = 0.35f)))),
-        ) {
-            // Ground spots.
-            Box(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .offset(x = (-14).dp, y = 96.dp)
-                    .size(width = 120.dp, height = 22.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(Color.White.copy(alpha = 0.06f)),
-            )
-            Box(
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .offset(x = 14.dp, y = (-8).dp)
-                    .size(width = 132.dp, height = 24.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(Color.White.copy(alpha = 0.06f)),
-            )
-            HpPanel(enemy.name, "${enemy.element.emoji} wild", enemyHp, 100, Modifier.align(Alignment.TopStart).padding(12.dp))
-            CreatureView(
-                enemy,
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(end = 18.dp, top = 8.dp)
-                    .size(112.dp),
-                faceLeft = true, hitKey = enemyHit, attackKey = enemyAttack, fainted = enemyDown,
-            )
-            CreatureView(
-                partner,
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 16.dp, bottom = 6.dp)
-                    .size(128.dp),
-                stage = stage, hitKey = partnerHit, attackKey = partnerAttack, fainted = partnerDown,
-            )
-            HpPanel(
-                partner.name, "Lv ${Stats.level(Prefs.current.xp)}" + if (combo >= 2) " · 🔥 combo ×$combo" else "",
-                hp, maxHp, Modifier.align(Alignment.BottomEnd).padding(12.dp),
-            )
-            DamagePopup(popup, popupKey, Modifier.align(Alignment.Center))
-        }
-        Text(
-            log, color = Paper, fontSize = 14.sp, fontWeight = FontWeight.Medium,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-        )
+        BattleStage(bout)
         LazyColumn(
             Modifier.weight(1f),
             state = listState,
@@ -301,8 +249,10 @@ private fun Battle(
                         }
                         var dmg = base
                         if (combo >= 3) dmg = (dmg * 1.5f).toInt()
+                        if (bout.specialReady) dmg *= 2
                         if (st.hint) dmg = (dmg * 0.6f).toInt()
                         enemyHp = (enemyHp - dmg).coerceAtLeast(0)
+                        bout.hit(enemyHp, "−$dmg", deck.term(q.term)?.term.orEmpty(), strong = q.level >= 3)
                         partnerAttack++
                         enemyHit++
                         popup = "−$dmg"
@@ -326,6 +276,7 @@ private fun Battle(
                     } else {
                         combo = 0
                         hp = (hp - 25).coerceAtLeast(0)
+                        bout.miss(hp, "−25", deck.term(q.term)?.term.orEmpty())
                         enemyAttack++
                         partnerHit++
                         popup = "−25"
@@ -356,7 +307,8 @@ private fun Battle(
                 partnerDown -> BigButton("🍙 Share an onigiri", {
                     hp = maxHp
                     partnerDown = false
-                    log = "${partner.name} feels better! Back to it."
+                    bout.revive(maxHp)
+                    bout.say(Who.SYS, "${partner.name} ate an onigiri! Back to it. 🍙")
                     if (index < questions.size - 1) index++ else finished = true
                 }, Modifier.weight(2f), color = Gold, textColor = Ink)
                 index >= questions.size - 1 -> BigButton("Finish battle", { finished = true }, Modifier.weight(2f), color = Good, textColor = Ink)
@@ -374,7 +326,7 @@ private fun Battle(
 }
 
 @Composable
-private fun HpPanel(name: String, sub: String, hp: Int, max: Int, modifier: Modifier) {
+internal fun HpPanel(name: String, sub: String, hp: Int, max: Int, modifier: Modifier) {
     val f by animateFloatAsState(hp.toFloat() / max.coerceAtLeast(1), tween(450), label = "hp")
     val color = when {
         f > 0.5f -> Good
@@ -401,7 +353,7 @@ private fun HpPanel(name: String, sub: String, hp: Int, max: Int, modifier: Modi
 }
 
 @Composable
-private fun DamagePopup(text: String, key: Int, modifier: Modifier) {
+internal fun DamagePopup(text: String, key: Int, modifier: Modifier) {
     val rise = remember { Animatable(0f) }
     LaunchedEffect(key) {
         if (key == 0) return@LaunchedEffect

@@ -1,5 +1,8 @@
 package dev.shugyo.ui
 
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.core.FastOutLinearInEasing
@@ -115,6 +118,21 @@ fun LessonPlayer(deckId: String, index: Int) {
     var explaining by remember(o.id) { mutableStateOf<Beat?>(null) }
     val current = pages[page.coerceIn(0, pages.size - 1)]
     val passed = questions.isEmpty() || right * 3 >= questions.size * 2
+    // The checks are a sparring match: the Sensei's HP is the checks, yours the misses you can make and still pass.
+    val bout = remember(deck.id, o.id) {
+        val need = (questions.size * 2 + 2) / 3
+        Bout(
+            if (Creatures.hasPartner()) Creatures.partner() else null, sensei, 2, "Sensei",
+            questions.size * 10, (questions.size - need + 1) * 10, FoeKind.SENSEI,
+        )
+    }
+    var sparring by remember(o.id) { mutableStateOf(false) }
+    LaunchedEffect(current is Page.Check) {
+        if (current is Page.Check && !sparring) {
+            sparring = true
+            bout.intro()
+        }
+    }
 
     fun finishObjective() {
         if (passed && o.id !in p.learned) {
@@ -152,6 +170,11 @@ fun LessonPlayer(deckId: String, index: Int) {
                 )
             }
         }
+        AnimatedVisibility(
+            visible = current is Page.Check,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) { BattleStage(bout, Modifier.padding(top = 6.dp), height = 204.dp) }
         // Decode the lesson's pictures up front, so a page never jumps when its picture arrives.
         LaunchedEffect(o.id) {
             preloadImages(beats.mapNotNull { b -> deck.figure(b.figure)?.let { Store.figureFile(deck.id, it) } })
@@ -188,21 +211,14 @@ fun LessonPlayer(deckId: String, index: Int) {
                         terms.forEach { TermCard(deck.id, it) }
                     }
                     is Page.Check -> {
-                        // The Sensei's challenge: every right answer lands a hit.
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            CreatureView(sensei, Modifier.size(84.dp), faceLeft = true, cheerKey = right, hitKey = wrong)
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text("${sensei.name}'s challenge", color = Paper, fontWeight = FontWeight.Bold)
-                                Text("Round ${pg.i + 1} of ${questions.size}", color = Faint, fontSize = 12.sp)
-                                Spacer(Modifier.height(6.dp))
-                                Bar(1f - right.toFloat() / questions.size.coerceAtLeast(1), sensei.element.main, height = 7.dp)
-                            }
-                        }
+                        Text("${sensei.name}'s challenge · round ${pg.i + 1} of ${questions.size}", color = Faint, fontSize = 12.sp)
                         val q = questions[pg.i]
                         QuestionCard(q, states.getValue(q.id)) { ok ->
                             answered++
                             if (ok) right++ else wrong++
+                            val term = deck.term(q.term)?.term.orEmpty()
+                            if (ok) bout.hit((questions.size - right) * 10, "−10", term, strong = q.level >= 3)
+                            else bout.miss((bout.myHp - 10).coerceAtLeast(0), "−10", term)
                             if (ok) p.qRight[q.id] = (p.qRight[q.id] ?: 0) + 1 else p.qWrong[q.id] = (p.qWrong[q.id] ?: 0) + 1
                             Store.progressChanged(deck.id)
                             Stats.award(if (ok) 10 else 3)
