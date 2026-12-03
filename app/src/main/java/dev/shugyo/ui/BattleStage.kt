@@ -944,10 +944,10 @@ private fun Plate(name: String, sub: String, hp: Int, max: Int, sp: Int?, modifi
             }
         }
         if (sp != null) {
+            val ready = sp >= Bout.SP_MAX
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 3.dp)) {
                 Badge("SP", PlateLine, Color(0xFF7FD1FF))
                 Spacer(Modifier.width(5.dp))
-                val ready = sp >= Bout.SP_MAX
                 val glow by animateFloatAsState(if (ready) 1f else 0f, label = "sp")
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                     repeat(Bout.SP_MAX) { i ->
