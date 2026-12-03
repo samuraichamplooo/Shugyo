@@ -34,10 +34,12 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         App.visible = true
+        dev.shugyo.game.Sound.setForeground(true)
     }
 
     override fun onPause() {
         App.visible = false
+        dev.shugyo.game.Sound.setForeground(false)
         super.onPause()
     }
 

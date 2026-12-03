@@ -4,6 +4,7 @@ import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -32,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -68,6 +70,7 @@ import dev.shugyo.game.CreatureView
 import dev.shugyo.game.Creatures
 import dev.shugyo.game.Element
 import dev.shugyo.game.Motion
+import dev.shugyo.game.Sound
 import dev.shugyo.game.Species
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -378,6 +381,10 @@ private class Geo(val w: Float, val h: Float, val foeBox: Float, val meBox: Floa
 fun BattleStage(bout: Bout, modifier: Modifier = Modifier, height: Dp = 220.dp) {
     val s = remember(bout) { StageState(bout) }
     val lively = Motion.lively
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        Sound.battleStart()
+        onDispose { Sound.battleEnd() }
+    }
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
@@ -527,6 +534,10 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
                 vs++
                 meIn.snapTo(-1f)
                 foeIn.snapTo(1f)
+                launch {
+                    delay(300)
+                    Sound.play(Sound.Fx.VS)
+                }
                 delay(1500)
                 launch { meIn.animateTo(0f, spring(dampingRatio = 0.6f, stiffness = 260f)) }
                 launch {
@@ -573,6 +584,7 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
                 wait(500)
                 val name = Lines.specialMove(b.me.second)
                 if (lively) cut = now() to name
+                Sound.play(Sound.Fx.SPECIAL)
                 say(Who.SYS, "$meName unleashed $name!")
                 wait(1400)
                 meAtk++
@@ -595,6 +607,7 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
             shots.add(Shot(K.BURST, to, to, e.main, now(), 520, act.level))
             if (e == Element.EMBER) shots.add(Shot(K.FLAME, to, to, e.main, now(), 800, 0))
             foeHit++
+            Sound.play(if (act.level >= 2) Sound.Fx.CRIT else Sound.Fx.HIT)
             shownFoe = act.foeTo
             shownSp = act.spTo
             emote(false, if (act.level >= 2) "💀" else "💢")
@@ -621,6 +634,7 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
                 emote(false, "❤️")
                 foeCheer++
                 meCheer++
+                Sound.play(Sound.Fx.WIN)
                 say(Who.SYS, "$foeName's bond is full! 🤝")
                 wait(1200)
                 emote(true, "✨")
@@ -632,8 +646,10 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
                 emote(false, "💫")
                 wait(1000)
                 foeDown = true
+                Sound.play(Sound.Fx.KO)
                 say(Who.SYS, "$foeName fainted!")
                 wait(1000)
+                Sound.play(Sound.Fx.WIN)
                 meCheer++
                 emote(true, "✨")
                 say(Who.ME, Lines.win.random())
@@ -668,6 +684,7 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
             shots.add(Shot(K.RING, to, to, b.foe.element.main, now(), 440, 0))
             shots.add(Shot(K.SLASH, to, to, Color(0xFFFF8AA0), now(), 420, 0))
             meHit++
+            Sound.play(Sound.Fx.HURT)
             shownMe = act.meTo
             float(act.label, Color(0xFFFF8AA0), Offset(to.x, to.y - 30 * g.px))
             launch { flashOnce(Color(0xFFFF3D5E)) }
@@ -680,6 +697,7 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
             when {
                 act.meTo == 0 -> {
                     meDown = true
+                    Sound.play(Sound.Fx.KO, 0.8f)
                     emote(true, "💫")
                     say(Who.SYS, "$meName fainted!")
                 }
@@ -713,6 +731,7 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
             meDown = false
             shownMe = act.me
             meCheer++
+            Sound.play(Sound.Fx.COIN)
             emote(true, "❤️")
             say(Who.SYS, "$meName is back on its feet!")
         }
@@ -1031,9 +1050,14 @@ private fun TextBox(s: StageState, meName: String, foeName: String, meColor: Col
         shown = 0
         while (shown < full.length) {
             shown++
+            if (s.who != Who.SYS && shown % 2 == 0 && full[shown - 1] != ' ') {
+                Sound.play(if (s.who == Who.ME) Sound.Fx.BLIP_ME else Sound.Fx.BLIP_FOE, 0.45f)
+            }
             delay(18)
         }
     }
+    val settings by Prefs.settings.collectAsState()
+    val muted = !settings.soundOn && !settings.musicOn
     Box(modifier.fillMaxWidth()) {
         Box(
             Modifier
@@ -1044,7 +1068,7 @@ private fun TextBox(s: StageState, meName: String, foeName: String, meColor: Col
                 .background(Color.White)
                 .border(3.dp, PlateLine, RoundedCornerShape(12.dp))
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { shown = full.length }
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .padding(start = 12.dp, end = 44.dp, top = 6.dp, bottom = 6.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
             Text(
@@ -1052,6 +1076,20 @@ private fun TextBox(s: StageState, meName: String, foeName: String, meColor: Col
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
         }
+        // Sound on/off, right in the battle.
+        Box(
+            Modifier
+                .align(Alignment.CenterEnd)
+                .padding(top = 8.dp, end = 6.dp)
+                .size(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xFFF6EDEF))
+                .clickable {
+                    Prefs.update { it.copy(soundOn = muted, musicOn = muted) }
+                    Sound.syncMusic()
+                },
+            contentAlignment = Alignment.Center,
+        ) { Text(if (muted) "🔇" else "🔊", fontSize = fsp(16f)) }
         if (s.who != Who.SYS && s.text.isNotEmpty()) {
             Text(
                 if (s.who == Who.ME) meName else foeName,
@@ -1233,3 +1271,6 @@ private fun CutIn(s: StageState, b: Bout) {
         }
     }
 }
+
+/** Your partner's special move at an evolution [stage] (for the evolution scene). */
+internal fun specialMoveName(stage: Int): String = Lines.specialMove(stage)

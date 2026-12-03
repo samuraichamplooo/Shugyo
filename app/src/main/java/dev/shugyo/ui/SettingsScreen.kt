@@ -153,6 +153,13 @@ fun SettingsScreen() {
 
             SectionLabel("Look and feel")
             InkCard(Modifier.fillMaxWidth()) {
+                ToggleRow("Sound effects", "Hits, chimes and the text box's blips in battles.", s.soundOn) { v ->
+                    Prefs.update { it.copy(soundOn = v) }
+                }
+                ToggleRow("Battle music", "A chiptune loop while you battle.", s.musicOn) { v ->
+                    Prefs.update { it.copy(musicOn = v) }
+                    dev.shugyo.game.Sound.syncMusic()
+                }
                 ToggleRow(
                     "Calm motion",
                     "Still backgrounds, no bursts, and creatures that hold still. Saves a little battery.",

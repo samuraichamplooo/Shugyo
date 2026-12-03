@@ -31,6 +31,7 @@ class App : Application() {
         Prefs.init(this)
         Store.init(this)
         Basket.init(this)
+        dev.shugyo.game.Sound.init(this)
     }
 
     companion object {

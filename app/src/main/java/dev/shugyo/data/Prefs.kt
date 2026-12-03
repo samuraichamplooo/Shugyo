@@ -25,7 +25,9 @@ data class Settings(
     val trialStyle: Int = 0,                 // Section Trial key terms: 0 mixed, 1 multiple choice only, 2 type everything
     val trialLength: Int = 2,                // Section Trial length: 0 quick, 1 half, 2 full
     val calm: Boolean = false,
-    val examBattle: Boolean = true,          // mock exams as a boss battle (false: real test, answers at the end)
+    val examBattle: Boolean = true,
+    val soundOn: Boolean = true,             // battle sound effects
+    val musicOn: Boolean = true,             // battle music          // mock exams as a boss battle (false: real test, answers at the end)
     val cardKinds: String = "tlocf",         // flashcard kinds shown: t terms, l concepts, o outcomes, c facts, f diagrams               // Calm motion: no drifting backgrounds or bursts; creatures hold still
     // Progress across every study set.
     val xp: Int = 0,
@@ -66,6 +68,8 @@ object Prefs {
             trialLength = sp.getInt("trialLength", d.trialLength),
             calm = sp.getBoolean("calm", d.calm),
             examBattle = sp.getBoolean("examBattle", d.examBattle),
+            soundOn = sp.getBoolean("soundOn", d.soundOn),
+            musicOn = sp.getBoolean("musicOn", d.musicOn),
             cardKinds = sp.getString("cardKinds", d.cardKinds) ?: d.cardKinds,
             partner = sp.getInt("partner", d.partner),
             partnerName = sp.getString("partnerName", d.partnerName) ?: "",
@@ -101,6 +105,8 @@ object Prefs {
             .putInt("trialLength", s.trialLength)
             .putBoolean("calm", s.calm)
             .putBoolean("examBattle", s.examBattle)
+            .putBoolean("soundOn", s.soundOn)
+            .putBoolean("musicOn", s.musicOn)
             .putString("cardKinds", s.cardKinds)
             .putInt("partner", s.partner)
             .putString("partnerName", s.partnerName)

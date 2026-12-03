@@ -215,6 +215,7 @@ object Fx {
 
     fun answer(ok: Boolean, at: Offset? = null, spark: Boolean = true) {
         view?.performHapticFeedback(if (ok) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.REJECT)
+        dev.shugyo.game.Sound.play(if (ok) dev.shugyo.game.Sound.Fx.RIGHT else dev.shugyo.game.Sound.Fx.WRONG, 0.7f)
         if (ok) {
             cheer++
             combo++
@@ -263,6 +264,17 @@ fun FxLayer() {
     }
     LaunchedEffect(Unit) {
         dev.shugyo.data.Stats.gained.collect { xp -> Fx.pop("+$xp XP", Gold) }
+    }
+    LaunchedEffect(Unit) {
+        dev.shugyo.data.Stats.levelUps.collect { (from, to) ->
+            val evolves = Creatures.hasPartner() && Creatures.stage(to) > Creatures.stage(from)
+            if (evolves) {
+                Evolve.start(Creatures.stage(from), Creatures.stage(to))
+            } else {
+                dev.shugyo.game.Sound.play(dev.shugyo.game.Sound.Fx.LEVEL)
+                Fx.pop("⬆ Level $to!", Good, center = true)
+            }
+        }
     }
     Box(Modifier.fillMaxSize()) {
         Canvas(Modifier.fillMaxSize()) {

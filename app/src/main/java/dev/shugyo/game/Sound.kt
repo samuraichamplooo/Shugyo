@@ -1,0 +1,264 @@
+package dev.shugyo.game
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.media.SoundPool
+import dev.shugyo.data.Prefs
+import java.io.File
+import kotlin.math.exp
+import kotlin.math.pow
+import kotlin.random.Random
+
+/**
+ * Chiptune sound effects and battle music, all made in code (square, triangle and noise waves), so the
+ * app carries no audio files. The sounds are written once to the cache as WAVs and played with a
+ * SoundPool; the music loops with a MediaPlayer while a battle is on screen.
+ */
+object Sound {
+    enum class Fx { BLIP_ME, BLIP_FOE, HIT, CRIT, HURT, SPECIAL, KO, VS, WIN, RIGHT, WRONG, COIN, LEVEL, EVOLVE, CHARGE }
+
+    private const val RATE = 22050
+    private const val VERSION = 1
+    private var pool: SoundPool? = null
+    private val ids = IntArray(Fx.entries.size)
+    @Volatile
+    private var ready = false
+    private var music: MediaPlayer? = null
+    private var musicFile: File? = null
+    private var musicWanted = 0
+    private var foreground = true
+    private lateinit var app: Context
+
+    fun init(ctx: Context) {
+        app = ctx.applicationContext
+        Thread {
+            try {
+                val dir = File(app.cacheDir, "sound$VERSION").apply { mkdirs() }
+                val p = SoundPool.Builder()
+                    .setMaxStreams(6)
+                    .setAudioAttributes(attrs())
+                    .build()
+                for (f in Fx.entries) {
+                    val file = File(dir, f.name.lowercase() + ".wav")
+                    if (!file.exists()) file.writeBytes(wav(make(f)))
+                    ids[f.ordinal] = p.load(file.path, 1)
+                }
+                pool = p
+                val m = File(dir, "battle.wav")
+                if (!m.exists()) m.writeBytes(wav(battleTheme()))
+                musicFile = m
+                ready = true
+                syncMusic()
+            } catch (e: Throwable) {
+                // No sound, then; the app works the same.
+            }
+        }.start()
+    }
+
+    private fun attrs() = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_GAME)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+        .build()
+
+    /** Plays a sound effect (if sound is on). */
+    fun play(f: Fx, volume: Float = 1f, rate: Float = 1f) {
+        if (!ready || !Prefs.current.soundOn || !foreground) return
+        val v = (volume * 0.9f).coerceIn(0f, 1f)
+        pool?.play(ids[f.ordinal], v, v, 1, 0, rate.coerceIn(0.5f, 2f))
+    }
+
+    /** A battle came on screen: the music plays while at least one is showing. */
+    fun battleStart() {
+        musicWanted++
+        syncMusic()
+    }
+
+    fun battleEnd() {
+        musicWanted = (musicWanted - 1).coerceAtLeast(0)
+        syncMusic()
+    }
+
+    /** The app came to the front or went behind something. */
+    fun setForeground(on: Boolean) {
+        foreground = on
+        syncMusic()
+    }
+
+    /** Re-checks the music after the sound settings change. */
+    @Synchronized
+    fun syncMusic() {
+        val want = ready && musicWanted > 0 && foreground && Prefs.current.musicOn
+        try {
+            if (want) {
+                val m = music ?: MediaPlayer().also { mp ->
+                    mp.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                    mp.setDataSource(musicFile!!.path)
+                    mp.isLooping = true
+                    mp.prepare()
+                    mp.setVolume(0.32f, 0.32f)
+                    music = mp
+                }
+                if (!m.isPlaying) m.start()
+            } else {
+                music?.let { if (it.isPlaying) it.pause() }
+                if (musicWanted == 0) {
+                    music?.release()
+                    music = null
+                }
+            }
+        } catch (e: Throwable) {
+            music = null
+        }
+    }
+
+    // ---------------------------------------------------------------- the synthesizer
+
+    private const val SQUARE = 0
+    private const val TRI = 1
+    private const val NOISE = 2
+    private const val PULSE = 3 // a thin square (25%), the classic lead
+
+    /** One note: a wave sweeping from [f0] to [f1] Hz over [ms], with a quick attack and a decay. */
+    private fun tone(f0: Double, f1: Double, ms: Int, wave: Int, vol: Double, decay: Double = 3.0): FloatArray {
+        val n = RATE * ms / 1000
+        val out = FloatArray(n)
+        var phase = 0.0
+        val r = Random(ms * 31 + wave)
+        var noise = 0f
+        for (i in 0 until n) {
+            val k = i.toDouble() / n
+            val f = f0 * (f1 / f0).pow(k)
+            phase += f / RATE
+            val p = phase - phase.toLong()
+            val s = when (wave) {
+                SQUARE -> if (p < 0.5) 1.0 else -1.0
+                PULSE -> if (p < 0.25) 1.0 else -1.0
+                TRI -> if (p < 0.5) 4 * p - 1 else 3 - 4 * p
+                else -> {
+                    if (i % ((RATE / f).toInt().coerceAtLeast(1)) == 0) noise = r.nextFloat() * 2 - 1
+                    noise.toDouble()
+                }
+            }
+            val attack = (i / (RATE * 0.004)).coerceAtMost(1.0)
+            out[i] = (s * vol * attack * exp(-decay * k)).toFloat()
+        }
+        return out
+    }
+
+    private fun note(semitonesFromA4: Int) = 440.0 * 2.0.pow(semitonesFromA4 / 12.0)
+
+    private fun seq(vararg parts: FloatArray): FloatArray {
+        val out = FloatArray(parts.sumOf { it.size })
+        var at = 0
+        for (p in parts) {
+            p.copyInto(out, at)
+            at += p.size
+        }
+        return out
+    }
+
+    private fun mix(vararg parts: FloatArray): FloatArray {
+        val out = FloatArray(parts.maxOf { it.size })
+        for (p in parts) for (i in p.indices) out[i] += p[i]
+        return out
+    }
+
+    private fun arp(semis: List<Int>, ms: Int, wave: Int, vol: Double) = seq(*semis.map { tone(note(it), note(it), ms, wave, vol, 1.2) }.toTypedArray())
+
+    private fun make(f: Fx): FloatArray = when (f) {
+        Fx.BLIP_ME -> tone(988.0, 988.0, 24, PULSE, 0.16, 2.0)
+        Fx.BLIP_FOE -> tone(587.0, 587.0, 24, SQUARE, 0.12, 2.0)
+        Fx.HIT -> mix(tone(1800.0, 300.0, 150, NOISE, 0.42, 4.0), tone(260.0, 70.0, 130, SQUARE, 0.28, 3.5))
+        Fx.CRIT -> seq(mix(tone(2400.0, 200.0, 220, NOISE, 0.5, 3.5), tone(520.0, 90.0, 200, SQUARE, 0.3, 3.0)), tone(1319.0, 1760.0, 90, PULSE, 0.18, 2.0))
+        Fx.HURT -> mix(tone(420.0, 140.0, 240, PULSE, 0.3, 2.5), tone(900.0, 200.0, 120, NOISE, 0.25, 5.0))
+        Fx.SPECIAL -> seq(arp(listOf(3, 7, 10, 15, 19, 22, 27), 55, PULSE, 0.2), tone(300.0, 2400.0, 260, NOISE, 0.3, 1.0))
+        Fx.KO -> mix(tone(700.0, 70.0, 720, SQUARE, 0.25, 2.0), tone(350.0, 45.0, 720, TRI, 0.3, 1.5))
+        Fx.VS -> mix(tone(3000.0, 120.0, 420, NOISE, 0.4, 3.0), tone(110.0, 40.0, 420, TRI, 0.5, 2.0))
+        Fx.WIN -> mix(
+            seq(arp(listOf(-2, 3, 7, 10), 95, PULSE, 0.2), tone(note(15), note(15), 380, PULSE, 0.2, 1.5)),
+            seq(tone(note(-21), note(-21), 380, TRI, 0.3, 1.0), tone(note(-14), note(-14), 380, TRI, 0.3, 1.0)),
+        )
+        Fx.RIGHT -> seq(tone(1319.0, 1319.0, 70, PULSE, 0.18, 1.5), tone(1976.0, 1976.0, 150, PULSE, 0.18, 2.5))
+        Fx.WRONG -> seq(tone(196.0, 190.0, 110, SQUARE, 0.2, 1.0), tone(147.0, 140.0, 220, SQUARE, 0.2, 2.5))
+        Fx.COIN -> seq(tone(988.0, 988.0, 50, SQUARE, 0.15, 0.5), tone(1319.0, 1319.0, 180, SQUARE, 0.15, 3.0))
+        Fx.LEVEL -> seq(arp(listOf(3, 7, 10, 15, 19), 70, PULSE, 0.2), tone(note(22), note(22), 300, PULSE, 0.2, 2.0))
+        Fx.EVOLVE -> mix(
+            seq(*List(4) { r -> arp(listOf(3, 7, 10, 15).map { it + r * 2 }, 60, PULSE, 0.16) }.toTypedArray(), tone(note(27), note(27), 500, PULSE, 0.2, 1.5)),
+            tone(55.0, 220.0, 1460, TRI, 0.22, 0.6),
+        )
+        Fx.CHARGE -> tone(200.0, 1400.0, 300, PULSE, 0.18, 0.5)
+    }
+
+    /**
+     * The battle theme: eight bars at 150 bpm on the Japanese "in" scale (A, B♭, D, E, F), a thin-square
+     * lead over a bouncing triangle bass and noise drums. It loops.
+     */
+    private fun battleTheme(): FloatArray {
+        val eighth = RATE * 60 / 150 / 2
+        val bars = 8
+        val out = FloatArray(eighth * 8 * bars)
+        fun put(at: Int, s: FloatArray) {
+            for (i in s.indices) if (at + i < out.size) out[at + i] += s[i]
+        }
+        // Lead: one entry per eighth; a number is a note (semitones from A4), "-" holds, "." rests.
+        val lead = listOf(
+            "0 - 7 - 8 7 5 -", "1 - 0 - -5 - -4 -5",
+            "0 - 7 - 8 12 13 12", "8 - 7 - 5 - . .",
+            "12 - 8 - 7 - 8 7", "5 - 1 - 0 - . .",
+            "-5 -4 0 1 5 7 8 7", "5 1 0 - 0 - . .",
+        ).flatMap { it.split(" ") }
+        var i = 0
+        while (i < lead.size) {
+            val t = lead[i]
+            if (t == "." || t == "-") {
+                i++
+                continue
+            }
+            var len = 1
+            while (i + len < lead.size && lead[i + len] == "-") len++
+            val ms = len * eighth * 1000 / RATE
+            put(i * eighth, tone(note(t.toInt()), note(t.toInt()), ms - 8, PULSE, 0.11, 1.4))
+            i += len
+        }
+        // Bass: roots per half bar, bouncing between the root and its octave every eighth.
+        val roots = listOf(-24, -24, -28, -28, -31, -31, -29, -29, -24, -24, -28, -28, -31, -29, -24, -24)
+        for (h in roots.indices) for (e in 0 until 4) {
+            val semi = roots[h] + if (e % 2 == 1) 12 else 0
+            put((h * 4 + e) * eighth, tone(note(semi), note(semi), eighth * 1000 / RATE - 10, TRI, 0.2, 1.0))
+        }
+        // Drums: kick on 1 and 3, snare on 2 and 4, a hat every eighth.
+        for (beat in 0 until bars * 4) {
+            val at = beat * 2 * eighth
+            if (beat % 2 == 0) put(at, tone(150.0, 40.0, 120, TRI, 0.35, 3.0)) else put(at, tone(4000.0, 1500.0, 110, NOISE, 0.12, 4.0))
+            put(at, tone(9000.0, 9000.0, 30, NOISE, 0.035, 5.0))
+            put(at + eighth, tone(9000.0, 9000.0, 30, NOISE, 0.03, 5.0))
+        }
+        // Soften the loop point.
+        val fade = RATE / 100
+        for (k in 0 until fade) {
+            out[k] *= k.toFloat() / fade
+            out[out.size - 1 - k] *= k.toFloat() / fade
+        }
+        return out
+    }
+
+    /** 16-bit mono WAV. */
+    private fun wav(samples: FloatArray): ByteArray {
+        val data = ByteArray(samples.size * 2)
+        for (i in samples.indices) {
+            val v = (samples[i].coerceIn(-1f, 1f) * 32767).toInt()
+            data[i * 2] = (v and 0xFF).toByte()
+            data[i * 2 + 1] = ((v shr 8) and 0xFF).toByte()
+        }
+        val out = java.io.ByteArrayOutputStream(44 + data.size)
+        fun s(x: String) = out.write(x.toByteArray(Charsets.US_ASCII))
+        fun i32(x: Int) = out.write(byteArrayOf(x.toByte(), (x shr 8).toByte(), (x shr 16).toByte(), (x shr 24).toByte()))
+        fun i16(x: Int) = out.write(byteArrayOf(x.toByte(), (x shr 8).toByte()))
+        s("RIFF"); i32(36 + data.size); s("WAVE")
+        s("fmt "); i32(16); i16(1); i16(1); i32(RATE); i32(RATE * 2); i16(2); i16(16)
+        s("data"); i32(data.size)
+        out.write(data)
+        return out.toByteArray()
+    }
+}

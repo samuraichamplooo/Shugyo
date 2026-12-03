@@ -190,6 +190,7 @@ fun Root(activity: Activity) {
             }
         }
         FxLayer()
+        EvolutionOverlay()
     }
 
     crash?.let { text ->

@@ -120,6 +120,9 @@ object Stats {
     /** Each XP award as it happens, so the screen can float a "+12 XP". */
     val gained = kotlinx.coroutines.flow.MutableSharedFlow<Int>(extraBufferCapacity = 16)
 
+    /** Each level-up (old level to new), for the level-up chime and your partner's evolution. */
+    val levelUps = kotlinx.coroutines.flow.MutableSharedFlow<Pair<Int, Int>>(extraBufferCapacity = 4)
+
     /** XP needed to reach a level: 0, 100, 300, 600, 1000… */
     fun xpFor(level: Int) = 50 * level * (level - 1)
 
@@ -162,6 +165,9 @@ object Stats {
     fun award(xp: Int) {
         if (xp <= 0) return
         gained.tryEmit(xp)
+        val before = level(Prefs.current.xp)
+        val after = level(Prefs.current.xp + xp)
+        if (after > before) levelUps.tryEmit(before to after)
         val t = Srs.today()
         Prefs.update { s ->
             val streak = when {
