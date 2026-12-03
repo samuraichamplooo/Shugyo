@@ -122,7 +122,7 @@ fun LessonPlayer(deckId: String, index: Int) {
     val bout = remember(deck.id, o.id) {
         val need = (questions.size * 2 + 2) / 3
         Bout(
-            if (Creatures.hasPartner()) Creatures.partner() else null, sensei, 2, "Sensei",
+            if (Creatures.hasPartner()) Creatures.partner() else null, sensei, 2, deck.outcomeLabel(o).ifEmpty { "Sensei" },
             questions.size * 10, (questions.size - need + 1) * 10, FoeKind.SENSEI,
         )
     }

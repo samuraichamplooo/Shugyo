@@ -387,13 +387,15 @@ fun BattleStage(bout: Bout, modifier: Modifier = Modifier, height: Dp = 220.dp) 
         val px = with(androidx.compose.ui.platform.LocalDensity.current) { 1.dp.toPx() }
         val w = constraints.maxWidth.toFloat()
         val h = constraints.maxHeight.toFloat()
-        val foeBox = h * 0.46f
-        val meBox = h * 0.5f
+        // Like the games: the foe top right with its plate top left; your partner bottom left with its
+        // plate bottom right, just above the text box. Sized so no plate covers a creature.
+        val foeBox = min(h * 0.38f, w * 0.27f)
+        val meBox = min(h * 0.44f, w * 0.3f)
         val tbox = 54f * px
         val geo = Geo(
             w, h, foeBox, meBox,
-            foeX = w - foeBox - 14f * px, foeY = 2f * px,
-            meX = 10f * px, meY = h - tbox - 10f * px - meBox,
+            foeX = w - foeBox - 16f * px, foeY = 2f * px,
+            meX = 12f * px, meY = h - tbox - 2f * px - meBox,
             px = px,
         )
 
@@ -458,17 +460,17 @@ fun BattleStage(bout: Bout, modifier: Modifier = Modifier, height: Dp = 220.dp) 
                 foe.name, bout.foeTitle.ifEmpty { foe.element.emoji + " " + foe.element.label }, s.shownFoe, bout.foeMax, null,
                 Modifier
                     .align(Alignment.TopStart)
-                    .padding(10.dp)
-                    .widthIn(max = 230.dp)
-                    .fillMaxWidth(0.55f),
+                    .padding(8.dp)
+                    .widthIn(max = 220.dp)
+                    .fillMaxWidth(0.47f),
             )
             Plate(
                 meName, "Lv ${dev.shugyo.data.Stats.level(Prefs.current.xp)}", s.shownMe, bout.myMax, s.shownSp,
                 Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 10.dp, bottom = 70.dp)
+                    .padding(end = 8.dp, bottom = 60.dp)
                     .widthIn(max = 210.dp)
-                    .fillMaxWidth(0.48f),
+                    .fillMaxWidth(0.47f),
                 square = true,
             )
             // Moves in flight.
@@ -920,6 +922,10 @@ private fun star(c: Offset, r: Float, points: Int): Path = Path().apply {
 
 // ---------------------------------------------------------------- pieces
 
+/** Sizes for the stage's game text that stay put when the phone's font size is turned up (the plates are tight). */
+@Composable
+private fun fsp(v: Float) = (v / androidx.compose.ui.platform.LocalDensity.current.fontScale).sp
+
 /** A Pokémon-style nameplate: name, a label, HP with a pale bar that drains behind it, and the special meter. */
 @Composable
 private fun Plate(name: String, sub: String, hp: Int, max: Int, sp: Int?, modifier: Modifier, square: Boolean = false) {
@@ -931,74 +937,89 @@ private fun Plate(name: String, sub: String, hp: Int, max: Int, sp: Int?, modifi
         f > 0.2f -> Gold
         else -> Color(0xFFFF3D5E)
     }
-    val shape = if (square) RoundedCornerShape(4.dp, 14.dp, 4.dp, 14.dp) else RoundedCornerShape(14.dp, 4.dp, 14.dp, 4.dp)
+    val shape = if (square) RoundedCornerShape(4.dp, 12.dp, 4.dp, 12.dp) else RoundedCornerShape(12.dp, 4.dp, 12.dp, 4.dp)
     Column(
         modifier
             .zIndex(2f)
             .clip(shape)
             .background(PlatePaper)
-            .border(2.5.dp, PlateLine, shape)
-            .padding(horizontal = 9.dp, vertical = 5.dp),
+            .border(2.dp, PlateLine, shape)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
     ) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(name, color = PlateInk, fontWeight = FontWeight.Black, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                name, color = PlateInk, fontWeight = FontWeight.Black, fontSize = fsp(13f), lineHeight = fsp(15f),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+            )
             Spacer(Modifier.width(4.dp))
-            Text(sub, color = Color(0xFF6B4E55), fontWeight = FontWeight.Bold, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                sub, color = Color(0xFF6B4E55), fontWeight = FontWeight.Bold, fontSize = fsp(10f), lineHeight = fsp(12f),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 72.dp),
+            )
         }
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(3.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Badge("HP", Color(0xFF3B2300), Color(0xFFFFC53D))
-            Spacer(Modifier.width(5.dp))
+            Spacer(Modifier.width(4.dp))
             Box(
                 Modifier
                     .weight(1f)
-                    .height(9.dp)
-                    .clip(RoundedCornerShape(6.dp))
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(5.dp))
                     .background(Color(0xFF3A2A2E))
-                    .border(1.5.dp, PlateLine, RoundedCornerShape(6.dp)),
+                    .border(1.dp, PlateLine, RoundedCornerShape(5.dp)),
             ) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(ghost).background(Color.White))
-                Box(Modifier.fillMaxHeight().fillMaxWidth(bar).clip(RoundedCornerShape(5.dp)).background(color))
+                Box(Modifier.fillMaxHeight().fillMaxWidth(bar).clip(RoundedCornerShape(4.dp)).background(color))
+            }
+            if (sp != null) {
+                Spacer(Modifier.width(4.dp))
+                Text("$hp/$max", color = Color(0xFF6B4E55), fontWeight = FontWeight.Bold, fontSize = fsp(9.5f), lineHeight = fsp(11f))
             }
         }
         if (sp != null) {
             val ready = sp >= Bout.SP_MAX
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 3.dp)) {
+            val pulse by androidx.compose.animation.core.rememberInfiniteTransition(label = "sp").animateFloat(
+                0.5f, 1f, androidx.compose.animation.core.infiniteRepeatable(tween(450), androidx.compose.animation.core.RepeatMode.Reverse), label = "pulse",
+            )
+            Spacer(Modifier.height(3.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Badge("SP", PlateLine, Color(0xFF7FD1FF))
-                Spacer(Modifier.width(5.dp))
-                val glow by animateFloatAsState(if (ready) 1f else 0f, label = "sp")
+                Spacer(Modifier.width(4.dp))
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                     repeat(Bout.SP_MAX) { i ->
                         Box(
                             Modifier
                                 .weight(1f)
-                                .height(7.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                                .height(6.dp)
+                                .graphicsLayer { alpha = if (ready) pulse else 1f }
+                                .clip(RoundedCornerShape(3.dp))
                                 .background(
                                     if (i < sp) Brush.horizontalGradient(listOf(Color(0xFF7FD1FF), Color(0xFFB46CFF)))
                                     else Brush.horizontalGradient(listOf(Color(0xFF3A2A2E), Color(0xFF3A2A2E))),
-                                )
-                                .graphicsLayer { alpha = if (ready) 0.65f + 0.35f * glow else 1f },
+                                ),
                         )
                     }
                 }
-                Spacer(Modifier.width(5.dp))
-                Text("$hp/$max", color = Color(0xFF6B4E55), fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                if (ready) {
+                    Spacer(Modifier.width(4.dp))
+                    Text("READY", color = Color(0xFF8A4BE0), fontWeight = FontWeight.Black, fontSize = fsp(9f), lineHeight = fsp(10f))
+                }
             }
-            if (ready) Text("Special ready!", color = Color(0xFF8A4BE0), fontWeight = FontWeight.Black, fontSize = 10.sp)
         }
     }
 }
 
 @Composable
 private fun Badge(text: String, bg: Color, fg: Color) {
-    Text(
-        text, color = fg, fontWeight = FontWeight.Black, fontSize = 9.sp,
-        modifier = Modifier
+    Box(
+        Modifier
+            .height(13.dp)
             .clip(RoundedCornerShape(3.dp))
             .background(bg)
-            .padding(horizontal = 4.dp, vertical = 1.dp),
-    )
+            .padding(horizontal = 3.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(text, color = fg, fontWeight = FontWeight.Black, fontSize = fsp(8.5f), lineHeight = fsp(9f)) }
 }
 
 /** The text box: who's talking, and the words typing out. Tap to finish the line. */
@@ -1018,7 +1039,7 @@ private fun TextBox(s: StageState, meName: String, foeName: String, meColor: Col
             Modifier
                 .padding(top = 8.dp)
                 .fillMaxWidth()
-                .height(50.dp)
+                .height(46.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(Color.White)
                 .border(3.dp, PlateLine, RoundedCornerShape(12.dp))
@@ -1027,14 +1048,14 @@ private fun TextBox(s: StageState, meName: String, foeName: String, meColor: Col
             contentAlignment = Alignment.CenterStart,
         ) {
             Text(
-                full.take(shown), color = PlateInk, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, lineHeight = 17.sp,
+                full.take(shown), color = PlateInk, fontWeight = FontWeight.Bold, fontSize = fsp(13f), lineHeight = fsp(16f),
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
         }
         if (s.who != Who.SYS && s.text.isNotEmpty()) {
             Text(
                 if (s.who == Who.ME) meName else foeName,
-                color = Color.White, fontWeight = FontWeight.Black, fontSize = 10.5.sp, maxLines = 1,
+                color = Color.White, fontWeight = FontWeight.Black, fontSize = fsp(10f), lineHeight = fsp(12f), maxLines = 1,
                 modifier = Modifier
                     .padding(start = 10.dp)
                     .clip(RoundedCornerShape(8.dp))
