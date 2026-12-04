@@ -30,22 +30,24 @@ import kotlin.math.min
  *     removes near-duplicate questions and cards.
  *  2. Fill: two objectives at a time, the AI gets the book passages that go with them and everything the
  *     set has, rewrites each lesson to teach everything, and adds the missing cards, key terms, tables and
- *     questions (every objective ends with at least [TARGET_QUESTIONS] questions across all three levels).
+ *     questions that test its learning outcome (at least [TARGET_QUESTIONS], one or more at each level: a
+ *     floor, not a goal; more only where part of the outcome isn't tested yet, never padding).
  *  3. Fact-check: an examiner pass checks every term, lesson step, card, figure and question against the
- *     book and fixes or removes what's wrong.
+ *     book and fixes or removes what's wrong, and drops questions that don't test their outcome (filler).
  * Every finished AI step is saved, so a check that stops continues where it left off.
  */
 object DeepCheck {
-    const val TARGET_QUESTIONS = 10
-    const val TARGET_CARDS = 6
+    /** The fewest questions an objective needs (at least one per level). A floor, not a goal. */
+    const val TARGET_QUESTIONS = 5
+    const val TARGET_CARDS = 4
     private const val FILL_BATCH = 2
     private const val VERIFY_BATCH = 2
     private const val REPORT = "check.json"
 
     // ---------------------------------------------------------------- coverage
 
-    /** Each key term should be asked about at least this many times (a recall question and an understanding one). */
-    const val TERM_QUESTIONS = 2
+    /** Each of an objective's key terms should be asked about at least this many times. */
+    const val TERM_QUESTIONS = 1
 
     data class Cov(
         val steps: Int, val cards: Int, val terms: Int, val questions: Int,
@@ -57,7 +59,7 @@ object DeepCheck {
     ) {
         /** Meets the targets: a real lesson, enough cards, enough questions at every level, every key term tested. */
         val complete
-            get() = steps >= 4 && cards >= TARGET_CARDS && questions >= TARGET_QUESTIONS && l1 >= 3 && l2 >= 3 && l3 >= 3 &&
+            get() = steps >= 4 && cards >= TARGET_CARDS && questions >= TARGET_QUESTIONS && l1 >= 1 && l2 >= 1 && l3 >= 1 &&
                 termsTested >= terms && hasAnswer
 
         fun json(): JSONObject = JSONObject()
@@ -341,7 +343,7 @@ object DeepCheck {
         c.steps < 4,
         (TARGET_CARDS - c.cards).coerceAtLeast(0),
         (TARGET_QUESTIONS - c.questions).coerceAtLeast(0),
-        intArrayOf((3 - c.l1).coerceAtLeast(0), (3 - c.l2).coerceAtLeast(0), (3 - c.l3).coerceAtLeast(0)),
+        intArrayOf((1 - c.l1).coerceAtLeast(0), (1 - c.l2).coerceAtLeast(0), (1 - c.l3).coerceAtLeast(0)),
         termCounts(d, o).sumOf { (TERM_QUESTIONS - it.second).coerceAtLeast(0) },
     )
 
@@ -355,17 +357,17 @@ object DeepCheck {
         val untested = termCounts(d, o).filter { it.second < TERM_QUESTIONS }
         if (untested.isNotEmpty()) {
             parts.add(
-                "questions about these key terms (each needs $TERM_QUESTIONS: one recall, one on how it works or why it matters): " +
+                "a question about each of these key terms, testing what the outcome needs to know about it: " +
                     untested.joinToString(", ") { "${it.first.term} (has ${it.second})" }
             )
         }
         if (c.steps < 4) parts.add("a complete lesson (it has ${c.steps} steps)")
         if (!c.hasAnswer) parts.add("an outcome_answer")
         if (c.cards < TARGET_CARDS) parts.add("${TARGET_CARDS - c.cards} more fact cards")
-        if (c.questions < TARGET_QUESTIONS) parts.add("${TARGET_QUESTIONS - c.questions} more questions in total")
-        listOf(1 to c.l1, 2 to c.l2, 3 to c.l3).forEach { (lvl, n) -> if (n < 3) parts.add("${3 - n} more level-$lvl questions") }
-        if (c.cards >= TARGET_CARDS && c.questions >= TARGET_QUESTIONS && c.l1 >= 3 && c.l2 >= 3 && c.l3 >= 3 && untested.isEmpty()) {
-            parts.add("no new cards or questions (it has plenty: return [] for both)")
+        if (c.questions < TARGET_QUESTIONS) parts.add("${TARGET_QUESTIONS - c.questions} more questions on parts of the outcome not tested yet")
+        listOf(1 to c.l1, 2 to c.l2, 3 to c.l3).forEach { (lvl, n) -> if (n < 1) parts.add("a level-$lvl question") }
+        if (c.cards >= TARGET_CARDS && c.questions >= TARGET_QUESTIONS && c.l1 >= 1 && c.l2 >= 1 && c.l3 >= 1 && untested.isEmpty()) {
+            parts.add("no new questions unless a part of the outcome has none yet (return [] otherwise)")
         }
         return if (parts.isEmpty()) "nothing required; add only what the passages still teach that the set lacks" else parts.joinToString("; ")
     }
@@ -546,7 +548,7 @@ object DeepCheck {
                 .append("Otherwise return \"lesson\": []. Don't add cards or questions an objective doesn't need.\n")
         }
         sb.append("WORK ON: ").append(batch.joinToString(", ")).append('\n')
-        sb.append("TARGETS: each objective ends with at least $TARGET_QUESTIONS questions (at least 3 at each level) and at least $TARGET_CARDS fact cards.\n")
+        sb.append("TARGETS: every question tests its objective's learning outcome. Each objective needs at least $TARGET_QUESTIONS questions (at least one at each level) and $TARGET_CARDS fact cards: a floor, not a goal. Write more only where a part of the outcome isn't tested yet. Never pad.\n")
         sb.append("ALL KEY TERMS IN THE SET: ").append(d.terms.joinToString("; ") { it.term }.ifBlank { "none" }).append('\n')
         sb.append("TABLE TITLES IN THE SET: ").append(d.tables.joinToString("; ") { it.title }.ifBlank { "none" }).append('\n')
         sb.append("FIGURES IN THE SET: ").append(d.figures.joinToString("; ") { "${it.id}: ${it.caption.take(90)}" }.ifBlank { "none" }).append("\n")
@@ -813,6 +815,7 @@ object DeepCheck {
     private fun applyFixes(d: Deck, problems: List<JSONObject>, itemCount: Int, log: Log): Deck {
         if (problems.isEmpty()) return d
         // A checker that wants to throw out most of a batch has gone wrong: keep the fixes, cap the drops.
+        // Questions dropped as filler ("Off-outcome") don't count toward the cap, but every objective keeps at least 3.
         val dropCap = maxOf(2, (itemCount * 0.3).toInt())
         var drops = 0
         val objIds = d.objectives.map { it.id }.toSet()
@@ -832,12 +835,15 @@ object DeepCheck {
             val move = p.str("objective").takeIf { it in objIds }
             val kind = id.substringBefore(':')
             val ref = id.substringAfter(':')
-            if (drop && drops >= dropCap) continue
+            val filler = drop && kind == "q" && why.startsWith("Off-outcome", ignoreCase = true)
+            if (drop && !filler && drops >= dropCap) continue
             when (kind) {
                 "q" -> {
                     val q = questions[ref] ?: continue
+                    if (filler && questions.values.count { it.objective == q.objective } <= 3) continue
                     if (drop) {
-                        questions.remove(ref); drops++
+                        questions.remove(ref)
+                        if (!filler) drops++
                         log.dropped.add("Question: ${q.prompt.take(100)}" to why)
                     } else {
                         var out = q.copy(objective = move ?: q.objective)

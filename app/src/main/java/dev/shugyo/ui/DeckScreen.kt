@@ -337,7 +337,7 @@ private fun DeepCheckCard(deck: dev.shugyo.data.Deck, busy: Boolean, onRun: () -
         if (report == null) {
             Text(
                 "Makes this set complete and accurate. It fills every objective from the book (a full lesson, " +
-                    "flashcards, key terms, tables and at least ${dev.shugyo.build.DeepCheck.TARGET_QUESTIONS} questions each), " +
+                    "flashcards, key terms, tables, and questions that test each learning outcome, no filler), " +
                     "then fact-checks every card and question and fixes or removes anything wrong.",
                 color = Soft, fontSize = 14.sp,
             )

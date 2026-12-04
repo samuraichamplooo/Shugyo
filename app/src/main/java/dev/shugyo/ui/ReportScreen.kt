@@ -71,7 +71,7 @@ fun ReportScreen(deckId: String) {
                     Spacer(Modifier.height(8.dp))
                     Text(
                         "Fully covered means a lesson of 4+ steps, an answer to its learning outcome, ${DeepCheck.TARGET_CARDS}+ fact cards, " +
-                            "${DeepCheck.TARGET_QUESTIONS}+ questions with 3+ at each level, and every key term asked at least ${DeepCheck.TERM_QUESTIONS} times.",
+                            "questions that test every part of its learning outcome (at least ${DeepCheck.TARGET_QUESTIONS}, one or more at each level, no filler), and every key term asked about.",
                         color = Faint, fontSize = 12.sp,
                     )
                     Spacer(Modifier.height(6.dp))
@@ -127,7 +127,7 @@ fun ReportScreen(deckId: String) {
                         Pill("📘 ${c.steps} steps", ok(c.steps >= 4))
                         Pill("🃏 ${c.cards} cards", ok(c.cards >= DeepCheck.TARGET_CARDS))
                         Pill("✍️ ${c.questions} questions", ok(c.questions >= DeepCheck.TARGET_QUESTIONS))
-                        Pill("L1 ${c.l1} · L2 ${c.l2} · L3 ${c.l3}", ok(c.l1 >= 3 && c.l2 >= 3 && c.l3 >= 3))
+                        Pill("L1 ${c.l1} · L2 ${c.l2} · L3 ${c.l3}", ok(c.l1 >= 1 && c.l2 >= 1 && c.l3 >= 1))
                         Pill("🏷 ${c.termsTested}/${c.terms} terms tested", ok(c.termsTested >= c.terms))
                         Pill(if (c.hasAnswer) "🎯 outcome answer" else "🎯 no outcome answer", ok(c.hasAnswer))
                         if (c.tables > 0) Pill("📊 ${c.tables}", Faint)
