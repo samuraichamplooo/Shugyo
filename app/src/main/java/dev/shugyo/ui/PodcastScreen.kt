@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -21,12 +22,16 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,7 +41,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.shugyo.build.Episode
 import dev.shugyo.build.Podcasts
+import dev.shugyo.build.StudioAudio
 import dev.shugyo.data.Deck
+import dev.shugyo.data.Prefs
 import dev.shugyo.data.Store
 import dev.shugyo.game.CreatureView
 import dev.shugyo.game.Creatures
@@ -76,6 +83,7 @@ fun PodcastScreen(deckId: String) {
                     }
                 }
             }
+            item { VoicesCard(sensei?.name ?: "Sensei", partner?.first?.name ?: "Your partner") }
             val missing = groups.map { it.first.ifEmpty { "" } }.filter { s -> episodeId(s) !in episodes }
             if (missing.size > 1) {
                 item {
@@ -148,7 +156,169 @@ private fun EpisodeCard(deck: Deck, section: String, title: String, sub: String,
             }
             else -> GhostButton("✨ Make episode", { Podcasts.make(deck.id, section) }, Modifier.fillMaxWidth())
         }
+        if (ep != null && status == null) StudioRow(deck.id, ep)
     }
+}
+
+/** Studio voices on/off and the voice for each host (tap one to hear it). */
+@Composable
+private fun VoicesCard(senseiName: String, partnerName: String) {
+    val s by Prefs.settings.collectAsState()
+    val sample by StudioAudio.sample.collectAsState()
+    var open by remember { mutableIntStateOf(-1) }
+    val hasKey = s.geminiKey.isNotBlank()
+    InkCard(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("🎙 Studio voices", color = Paper, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text(
+                    when {
+                        !hasKey -> "Natural, expressive AI hosts. Add your free Gemini key in Settings to turn them on; until then episodes use your phone's voices."
+                        s.podStudio -> "Natural, expressive hosts from Google's Gemini speech models. Each episode is recorded once with your Gemini key, then saved to play offline."
+                        else -> "Off: episodes use your phone's built-in voices."
+                    },
+                    color = Faint, fontSize = 12.sp, lineHeight = 16.sp,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Switch(s.podStudio, { v -> Prefs.update { it.copy(podStudio = v) } }, colors = SwitchDefaults.colors(checkedTrackColor = NotesColor))
+        }
+        if (s.podStudio && hasKey) {
+            Spacer(Modifier.height(8.dp))
+            VoiceRow(senseiName, s.voiceSensei, open == 0) { open = if (open == 0) -1 else 0 }
+            if (open == 0) VoicePicker(s.voiceSensei, sample, sensei = true) { v -> Prefs.update { it.copy(voiceSensei = v) } }
+            VoiceRow(partnerName, s.voicePartner, open == 1) { open = if (open == 1) -1 else 1 }
+            if (open == 1) VoicePicker(s.voicePartner, sample, sensei = false) { v -> Prefs.update { it.copy(voicePartner = v) } }
+            if (sample.startsWith("⚠")) Text(sample, color = Bad, fontSize = 12.sp, lineHeight = 16.sp)
+        }
+    }
+}
+
+@Composable
+private fun VoiceRow(host: String, voice: String, open: Boolean, onToggle: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onToggle)
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(host, color = Faint, fontSize = 12.sp, lineHeight = 16.sp)
+            Text("$voice · ${StudioAudio.voice(voice)?.about.orEmpty()}", color = Paper, fontWeight = FontWeight.SemiBold)
+        }
+        Text(if (open) "Done ▴" else "Change ▾", color = NotesColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun VoicePicker(selected: String, sample: String, sensei: Boolean, onPick: (String) -> Unit) {
+    Column(Modifier.padding(bottom = 8.dp)) {
+        Text(
+            "Tap a voice to hear it and pick it. Hearing a voice the first time uses one Gemini request.",
+            color = Faint, fontSize = 11.sp, lineHeight = 15.sp,
+        )
+        listOf(true to "DEEPER", false to "LIGHTER").forEach { (deep, label) ->
+            Spacer(Modifier.height(8.dp))
+            Text(label, style = Label)
+            Spacer(Modifier.height(4.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                StudioAudio.voices.filter { it.deep == deep }.forEach { v ->
+                    val on = v.name == selected
+                    Column(
+                        Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (on) NotesColor else CardHigh)
+                            .clickable {
+                                onPick(v.name)
+                                StudioAudio.hear(v.name, sensei)
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            (if (sample == v.name) "⏳ " else "") + v.name,
+                            color = if (on) Ink else Paper, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(v.about, color = if (on) Ink.copy(alpha = 0.7f) else Faint, fontSize = 11.sp, lineHeight = 14.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** On an episode card: whether it has studio voices, recording progress, or a button to record. */
+@Composable
+private fun StudioRow(deckId: String, ep: Episode) {
+    val settings by Prefs.settings.collectAsState()
+    if (!settings.podStudio || settings.geminiKey.isBlank()) return
+    val rec by StudioAudio.recording.collectAsState()
+    val version by StudioAudio.version.collectAsState()
+    val done = remember(ep, version, settings.voiceSensei, settings.voicePartner) {
+        StudioAudio.progress(deckId, ep) to StudioAudio.megabytes(deckId, ep.id)
+    }
+    val (count, mb) = done
+    val (have, total) = count
+    val status = rec["$deckId|${ep.id}"]
+    Spacer(Modifier.height(8.dp))
+    when {
+        status != null && !status.startsWith("⚠") -> Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(16.dp), color = NotesColor, strokeWidth = 2.dp)
+            Spacer(Modifier.width(10.dp))
+            Text(status, color = Soft, fontSize = 12.sp, lineHeight = 16.sp)
+        }
+        status != null -> Text(
+            "$status Tap to try again.", color = Bad, fontSize = 12.sp, lineHeight = 16.sp,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable {
+                    StudioAudio.clearError(deckId, ep.id)
+                    StudioAudio.record(deckId, ep.id)
+                }
+                .padding(4.dp),
+        )
+        total > 0 && have == total -> Text(
+            "🎙 Studio voices ready · " + String.format(java.util.Locale.US, "%.1f MB", mb),
+            color = NotesColor, fontSize = 12.sp, lineHeight = 16.sp,
+        )
+        else -> GhostButton(
+            if (have > 0) "🎙 Finish studio voices (${total - have} of $total parts left)" else "🎙 Record studio voices",
+            { StudioAudio.record(deckId, ep.id) }, Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+/** On the player: which voices are playing, and recording progress or a way to record. */
+@Composable
+private fun StudioStatus(deckId: String, ep: Episode) {
+    val settings by Prefs.settings.collectAsState()
+    val rec by StudioAudio.recording.collectAsState()
+    val version by StudioAudio.version.collectAsState()
+    val (have, total) = remember(ep, version, settings.voiceSensei, settings.voicePartner) { StudioAudio.progress(deckId, ep) }
+    val status = rec["$deckId|${ep.id}"]
+    val canRecord = settings.podStudio && settings.geminiKey.isNotBlank()
+    val info: Triple<String, androidx.compose.ui.graphics.Color, (() -> Unit)?> = when {
+        status != null && !status.startsWith("⚠") -> Triple("🎙 $status Playback switches over by itself.", Soft, null)
+        status != null -> Triple("$status Tap to try again.", Bad, {
+            StudioAudio.clearError(deckId, ep.id)
+            StudioAudio.record(deckId, ep.id)
+        })
+        settings.podStudio && total > 0 && have == total -> Triple("🎙 Studio voices", NotesColor, null)
+        canRecord -> Triple(
+            "📱 Phone voices" + (if (have > 0) " for ${total - have} of $total parts" else "") + " · Tap to record studio voices", Gold,
+            { StudioAudio.record(deckId, ep.id) },
+        )
+        else -> Triple("📱 Phone voices", Faint, null)
+    }
+    val action = info.third
+    Text(
+        info.first, color = info.second, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 3,
+        modifier = Modifier
+            .padding(top = 4.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .then(if (action != null) Modifier.clickable(onClick = action) else Modifier),
+    )
 }
 
 /** What's playing, at the bottom of the podcast screens: tap to open the player. */
@@ -231,7 +401,7 @@ fun EpisodeScreen(deckId: String, episodeId: String) {
                     .padding(12.dp),
             ) {
                 Text(
-                    current?.text ?: "",
+                    current?.plain ?: "",
                     color = Ink, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, maxLines = 6, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -242,11 +412,12 @@ fun EpisodeScreen(deckId: String, episodeId: String) {
         Column(Modifier.padding(horizontal = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Part ${seg + 1} of ${ep.segments.size} · ${ep.segments.getOrNull(seg)?.title.orEmpty()}", color = NotesColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val left = ep.lines.drop(line).sumOf { l -> l.text.count { it == ' ' } + 1 } / 150f / s.speed
+                val left = ep.lines.drop(line).sumOf { l -> l.plain.count { it == ' ' } + 1 } / 150f / s.speed
                 Text("${Math.round(left).coerceAtLeast(if (left > 0) 1 else 0)} min left", color = Faint, fontSize = 12.sp)
             }
             Spacer(Modifier.height(4.dp))
             Bar((line + 1f) / ep.lines.size.coerceAtLeast(1), NotesColor, height = 4.dp)
+            StudioStatus(deckId, ep)
         }
         // The transcript.
         LazyColumn(
@@ -277,7 +448,7 @@ fun EpisodeScreen(deckId: String, episodeId: String) {
                                 color = if (l.who == 0) LearnColor else CardsColor, fontWeight = FontWeight.Bold, fontSize = 12.sp,
                                 modifier = Modifier.width(72.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
-                            Text(l.text, color = if (on) Paper else Soft, fontSize = 14.sp, lineHeight = 19.sp)
+                            Text(l.plain, color = if (on) Paper else Soft, fontSize = 14.sp, lineHeight = 19.sp)
                         }
                     }
                 }

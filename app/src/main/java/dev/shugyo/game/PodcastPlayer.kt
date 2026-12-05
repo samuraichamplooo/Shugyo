@@ -3,7 +3,12 @@ package dev.shugyo.game
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.MediaPlayer
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
@@ -12,15 +17,18 @@ import dev.shugyo.App
 import dev.shugyo.PodcastService
 import dev.shugyo.build.Episode
 import dev.shugyo.build.Podcasts
+import dev.shugyo.build.StudioAudio
+import dev.shugyo.data.Prefs
 import dev.shugyo.data.Stats
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
 
 /**
- * Plays podcast episodes with the phone's own speech voices, one line at a time: Sensei and your partner
- * each get their own voice (or the same voice at a different pitch). It keeps playing with the screen off
- * (a small foreground service holds a notification with play/pause).
+ * Plays podcast episodes. Parts recorded with the studio voices play as audio (the transcript follows
+ * along); anything not recorded yet is read line by line by the phone's own voices, and playback
+ * switches to the studio audio as soon as a recorded part comes up. It keeps playing with the screen
+ * off (a small foreground service holds a notification with play/pause), and pauses for calls.
  */
 object PodcastPlayer {
     data class State(
@@ -30,38 +38,59 @@ object PodcastPlayer {
         val playing: Boolean = false,
         val speed: Float = 1f,
         val error: String = "",
+        /** What's playing now is the studio recording (otherwise the phone's voice). */
+        val studio: Boolean = false,
     )
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state
     val current get() = _state.value
 
+    private val main = Handler(Looper.getMainLooper())
+    private val attrs: AudioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
+
+    // The phone's voices.
     private var tts: TextToSpeech? = null
     private var ready = false
-    private var pendingPlay = false
+    private var pendingLine = -1
     private var voiceS: Voice? = null
     private var voiceP: Voice? = null
+
+    // Studio audio.
+    private var mp: MediaPlayer? = null
+    private var part: StudioAudio.Part? = null
+    /** Recordings that failed to play this session: read by the phone instead. */
+    private val broken = HashSet<String>()
 
     private fun engine(ctx: Context): TextToSpeech {
         tts?.let { return it }
         val t = TextToSpeech(ctx.applicationContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                ready = true
-                pickVoices()
-                if (pendingPlay) {
-                    pendingPlay = false
-                    speak(current.line)
+            main.post {
+                if (status == TextToSpeech.SUCCESS) {
+                    ready = true
+                    pickVoices()
+                    val i = pendingLine
+                    pendingLine = -1
+                    if (i >= 0 && current.playing && !current.studio && current.line == i) speak(i)
+                } else {
+                    _state.value = current.copy(playing = false, error = "This phone's speech engine didn't start. Check Settings › Text-to-speech.")
                 }
-            } else {
-                _state.value = current.copy(playing = false, error = "This phone's speech engine didn't start. Check Settings › Text-to-speech.")
             }
         }
-        t.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+        t.setAudioAttributes(attrs)
         t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
-            override fun onDone(utteranceId: String?) = advance(utteranceId)
+            override fun onDone(utteranceId: String?) {
+                main.post { spoke(utteranceId) }
+            }
+
             @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) = advance(utteranceId)
+            override fun onError(utteranceId: String?) {
+                main.post { spoke(utteranceId) }
+            }
         })
         tts = t
         return t
@@ -98,47 +127,211 @@ object PodcastPlayer {
         } catch (e: Exception) {
             // Keep the default voice.
         }
-        t.speak(l.text, TextToSpeech.QUEUE_FLUSH, Bundle(), "L$i")
+        t.speak(l.plain, TextToSpeech.QUEUE_FLUSH, Bundle(), "L$i")
     }
 
-    private fun advance(id: String?) {
+    /** The phone finished a line. */
+    private fun spoke(id: String?) {
         val s = current
-        if (!s.playing || id != "L${s.line}") return
-        val next = s.line + 1
-        if (next >= (s.episode?.lines?.size ?: 0)) return finish()
-        _state.value = s.copy(line = next)
-        speak(next)
+        if (!s.playing || s.studio || id != "L${s.line}") return
+        go(s.line + 1)
+    }
+
+    /** Plays from line [i]: the studio recording if that part is recorded, else the phone's voice. */
+    private fun go(i: Int) {
+        val s = current
+        val ep = s.episode ?: return
+        if (i >= ep.lines.size) return finish()
+        val p = if (Prefs.current.podStudio) StudioAudio.partFor(s.deckId, ep, i)?.takeIf { it.file.path !in broken } else null
+        if (p != null && playPart(p, i)) return
+        releaseMp()
+        _state.value = current.copy(line = i, studio = false)
+        engine(App.instance)
+        if (ready) speak(i) else pendingLine = i
+    }
+
+    private fun playPart(p: StudioAudio.Part, i: Int): Boolean {
+        tts?.stop()
+        return try {
+            val m = mp?.takeIf { part?.file == p.file } ?: run {
+                releaseMp()
+                MediaPlayer().apply {
+                    setAudioAttributes(attrs)
+                    setDataSource(p.file.path)
+                    prepare()
+                    setOnCompletionListener { main.post { partDone(p) } }
+                    setOnErrorListener { _, _, _ ->
+                        main.post { partFailed(p) }
+                        true
+                    }
+                }.also {
+                    mp = it
+                    part = p
+                }
+            }
+            m.seekTo(p.startOf(i).toLong(), MediaPlayer.SEEK_CLOSEST)
+            startAtSpeed(m)
+            _state.value = current.copy(line = i, studio = true)
+            tick()
+            true
+        } catch (e: Exception) {
+            broken.add(p.file.path)
+            releaseMp()
+            false
+        }
+    }
+
+    private fun startAtSpeed(m: MediaPlayer) {
+        try {
+            m.playbackParams = m.playbackParams.setSpeed(current.speed)
+        } catch (e: Exception) {
+            // Normal speed, then.
+        }
+        if (!m.isPlaying) m.start()
+    }
+
+    private fun partDone(p: StudioAudio.Part) {
+        if (current.playing && part?.file == p.file) go(p.last + 1)
+    }
+
+    private fun partFailed(p: StudioAudio.Part) {
+        broken.add(p.file.path)
+        releaseMp()
+        if (current.playing) go(current.line)
+    }
+
+    private fun releaseMp() {
+        main.removeCallbacks(ticker)
+        val m = mp ?: return
+        mp = null
+        part = null
+        try {
+            m.release()
+        } catch (e: Exception) {
+            // Already released.
+        }
+    }
+
+    /** While a recording plays, keeps the highlighted line in step with it. */
+    private val ticker: Runnable = object : Runnable {
+        override fun run() {
+            val m = mp ?: return
+            val p = part ?: return
+            val s = current
+            if (!s.playing || !s.studio) return
+            val pos = try {
+                m.currentPosition
+            } catch (e: IllegalStateException) {
+                return
+            }
+            val at = p.lineAt(pos)
+            if (at != s.line) {
+                val ep = s.episode
+                val newPart = ep != null && ep.segmentAt(at) != ep.segmentAt(s.line)
+                _state.value = s.copy(line = at)
+                if (newPart) PodcastService.update(App.instance)
+            }
+            main.postDelayed(this, 150)
+        }
+    }
+
+    private fun tick() {
+        main.removeCallbacks(ticker)
+        main.postDelayed(ticker, 150)
+    }
+
+    // ---- Audio focus: pause for calls and other apps, carry on after a short interruption. ----
+
+    private var focus: AudioFocusRequest? = null
+    private var pausedForFocus = false
+
+    private fun takeFocus() {
+        try {
+            val am = App.instance.getSystemService(AudioManager::class.java) ?: return
+            val r = focus ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(attrs)
+                .setOnAudioFocusChangeListener({ change ->
+                    when (change) {
+                        AudioManager.AUDIOFOCUS_LOSS -> if (current.playing) pause()
+                        AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> if (current.playing) {
+                            pause()
+                            pausedForFocus = true
+                        }
+                        AudioManager.AUDIOFOCUS_GAIN -> if (pausedForFocus) {
+                            pausedForFocus = false
+                            resume()
+                        }
+                    }
+                }, main)
+                .build()
+                .also { focus = it }
+            am.requestAudioFocus(r)
+        } catch (e: Exception) {
+            // Plays anyway.
+        }
+    }
+
+    private fun dropFocus() {
+        try {
+            focus?.let { App.instance.getSystemService(AudioManager::class.java)?.abandonAudioFocusRequest(it) }
+        } catch (e: Exception) {
+            // Fine.
+        }
     }
 
     private fun finish() {
         val s = current
         val ep = s.episode ?: return
+        releaseMp()
         if (!ep.listened) {
             Podcasts.markListened(s.deckId, ep.id)
             Stats.award(15)
         }
-        _state.value = s.copy(line = 0, playing = false, episode = ep.copy(listened = true))
+        _state.value = s.copy(line = 0, playing = false, studio = false, episode = ep.copy(listened = true))
         PodcastService.update(App.instance)
     }
 
-    /** Loads [ep] and plays it from [line] (or carries on if it's already loaded). */
+    /** Loads [ep] and plays it from [line] (or carries on where it was if it's already loaded). */
     fun play(deckId: String, ep: Episode, line: Int? = null) {
-        val same = current.episode?.id == ep.id && current.deckId == deckId
-        val from = (line ?: if (same) current.line else 0).coerceIn(0, (ep.lines.size - 1).coerceAtLeast(0))
-        _state.value = current.copy(deckId = deckId, episode = ep, line = from, playing = true, error = "")
+        val s = current
+        val same = s.episode?.id == ep.id && s.deckId == deckId && s.episode?.made == ep.made
+        val from = (line ?: if (same) s.line else 0).coerceIn(0, (ep.lines.size - 1).coerceAtLeast(0))
+        _state.value = s.copy(deckId = deckId, episode = ep, line = from, playing = true, error = "")
+        pausedForFocus = false
         val ctx = App.instance
-        engine(ctx)
         try {
             ContextCompat.startForegroundService(ctx, Intent(ctx, PodcastService::class.java))
         } catch (e: Exception) {
             // Plays without the notification.
         }
-        if (ready) speak(from) else pendingPlay = true
+        takeFocus()
+        // Paused in the middle of a recording: carry on from the exact spot.
+        val m = mp
+        val p = part
+        if (line == null && same && m != null && p != null && from in p && Prefs.current.podStudio) {
+            try {
+                startAtSpeed(m)
+                _state.value = current.copy(studio = true)
+                tick()
+                PodcastService.update(ctx)
+                return
+            } catch (e: Exception) {
+                releaseMp()
+            }
+        }
+        go(from)
         PodcastService.update(ctx)
     }
 
     fun pause() {
         _state.value = current.copy(playing = false)
+        pausedForFocus = false
+        main.removeCallbacks(ticker)
+        try {
+            mp?.pause()
+        } catch (e: Exception) {
+            releaseMp()
+        }
         tts?.stop()
         PodcastService.update(App.instance)
     }
@@ -146,7 +339,7 @@ object PodcastPlayer {
     fun resume() {
         val s = current
         val ep = s.episode ?: return
-        play(s.deckId, ep, s.line)
+        play(s.deckId, ep)
     }
 
     fun toggle() = if (current.playing) pause() else resume()
@@ -156,8 +349,22 @@ object PodcastPlayer {
         val s = current
         val ep = s.episode ?: return
         val to = line.coerceIn(0, ep.lines.size - 1)
-        _state.value = s.copy(line = to)
-        if (s.playing) speak(to)
+        if (s.playing) {
+            go(to)
+        } else {
+            _state.value = s.copy(line = to)
+            val m = mp
+            val p = part
+            if (m != null && p != null && to in p) {
+                try {
+                    m.seekTo(p.startOf(to).toLong(), MediaPlayer.SEEK_CLOSEST)
+                } catch (e: Exception) {
+                    releaseMp()
+                }
+            } else {
+                releaseMp()
+            }
+        }
         PodcastService.update(App.instance)
     }
 
@@ -177,12 +384,25 @@ object PodcastPlayer {
 
     fun setSpeed(f: Float) {
         _state.value = current.copy(speed = f)
-        if (current.playing) speak(current.line)
+        if (!current.playing) return
+        val m = mp
+        if (current.studio && m != null) {
+            try {
+                m.playbackParams = m.playbackParams.setSpeed(f)
+            } catch (e: Exception) {
+                // Keeps its speed.
+            }
+        } else {
+            speak(current.line)
+        }
     }
 
     /** Stops and unloads (the notification goes too). */
     fun stop() {
+        releaseMp()
         tts?.stop()
+        dropFocus()
+        pausedForFocus = false
         _state.value = State(speed = current.speed)
         PodcastService.update(App.instance)
     }

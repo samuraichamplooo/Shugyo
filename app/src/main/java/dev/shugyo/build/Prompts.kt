@@ -185,8 +185,10 @@ Segments, in order:
 Writing for the ear:
 - Natural back-and-forth: lines of 1–3 short sentences, one idea at a time, alternating hosts most of the time.
 - Signpost ("First…", "Here's the twist…", "So the big picture is…") and repeat key terms so they stick.
-- No markdown, bullets, symbols, emojis, tables, URLs or parentheses. Spell out abbreviations the first time ("MHC, the major histocompatibility complex"), write numbers and units the way they're said ("five to ten micrometers"), and spell out Greek letters (alpha, beta).
+- No markdown, bullets, symbols, emojis, tables, URLs or parentheses (square brackets only for the audio tags below). Spell out abbreviations the first time ("MHC, the major histocompatibility complex"), write numbers and units the way they're said ("five to ten micrometers"), and spell out Greek letters (alpha, beta).
 - Warm, upbeat and a little playful (a dojo flavor is fine), but exact about the science.
+- Make it sound like two real people who enjoy this: contractions, quick genuine reactions ("Wait, really?", "Oh, that's clever.", "Okay, okay, I see it now."), the occasional light joke, and a mix of short and longer sentences. No filler for its own sake.
+- Voice directions for the recording: now and then (at most one line in three) start a line with ONE audio tag in square brackets, chosen only from [excited], [curious], [surprised], [thoughtful], [warmly], [playful], [emphatic], [laughs], [chuckles], [sighs], [short pause]. A tag can also go mid-line, right before the words it colors. Nothing else ever goes in square brackets.
 - Use only the material given (the set's lessons, outcome answers, key terms and book passages). Don't invent facts, numbers or studies.
 - About $minutes minutes spoken (roughly ${minutes * 150} words).
 - Keep the JSON valid and escape quotes inside strings.

@@ -2,6 +2,7 @@ package dev.shugyo.build
 
 import dev.shugyo.App
 import dev.shugyo.ai.Ai
+import dev.shugyo.ai.AudioTags
 import dev.shugyo.data.Deck
 import dev.shugyo.data.Prefs
 import dev.shugyo.data.Store
@@ -18,8 +19,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-/** One line of a podcast: who says it (0 Sensei, 1 your partner) and what they say. */
-data class PodLine(val who: Int, val text: String)
+/**
+ * One line of a podcast: who says it (0 Sensei, 1 your partner) and what they say. [text] may hold
+ * voice directions like [laughs] for the studio voices; [plain] is the line without them.
+ */
+data class PodLine(val who: Int, val text: String) {
+    val plain: String by lazy { AudioTags.strip(text) }
+}
 
 data class PodSegment(val title: String, val lines: List<PodLine>)
 
@@ -37,7 +43,7 @@ data class Episode(
     /** Where each segment starts in [lines]. */
     val starts: List<Int> by lazy { segments.runningFold(0) { at, s -> at + s.lines.size }.dropLast(1) }
 
-    val words get() = lines.sumOf { l -> l.text.count { it == ' ' } + 1 }
+    val words get() = lines.sumOf { l -> l.plain.count { it == ' ' } + 1 }
 
     /** About how long it runs at normal speed. */
     val minutes get() = (words / 150f).let { if (it < 1f) 1 else Math.round(it) }
@@ -113,7 +119,10 @@ object Podcasts {
         if (list.any { it.id == id && !it.listened }) save(deckId, list.map { if (it.id == id) it.copy(listened = true) else it })
     }
 
-    fun delete(deckId: String, id: String) = save(deckId, episodes(deckId).filter { it.id != id })
+    fun delete(deckId: String, id: String) {
+        StudioAudio.delete(deckId, id)
+        save(deckId, episodes(deckId).filter { it.id != id })
+    }
 
     /** Writes (or rewrites) the episode for [section] in the background. */
     fun make(deckId: String, section: String) {
@@ -130,6 +139,11 @@ object Podcasts {
                 }
                 save(deckId, episodes(deckId).filter { it.id != ep.id } + ep)
                 _making.value = _making.value - key
+                // Record it with the studio voices right away (the old recording no longer matches).
+                if (StudioAudio.available()) {
+                    StudioAudio.clearError(deckId, ep.id)
+                    StudioAudio.record(deckId, ep.id)
+                }
             } catch (e: Exception) {
                 _making.value = _making.value + (key to "⚠ ${e.message ?: "Couldn't write it"}. Tap to try again.")
                 kotlinx.coroutines.delay(100)
@@ -180,7 +194,7 @@ object Podcasts {
             val lines = (0 until ls.length()).mapNotNull { n ->
                 val l = ls.optJSONObject(n) ?: return@mapNotNull null
                 val t = speakable(l.optString("text"))
-                if (t.isBlank()) null else PodLine(if (l.optString("who").uppercase().startsWith("P")) 1 else 0, t)
+                if (AudioTags.strip(t).isBlank()) null else PodLine(if (l.optString("who").uppercase().startsWith("P")) 1 else 0, t)
             }
             if (lines.isEmpty()) null else PodSegment(s.optString("title").ifBlank { "Part ${k + 1}" }, lines)
         }
@@ -189,10 +203,10 @@ object Podcasts {
         return Episode(if (whole) WHOLE else "s:$section", section, title, segments, System.currentTimeMillis())
     }
 
-    /** Clean a line for the voice: no markdown or symbols the speech engine would read out. */
-    private fun speakable(s: String) = s
-        .replace(Regex("[*_#`>|]"), "")
-        .replace("&", " and ")
-        .replace(Regex("\\s+"), " ")
-        .trim()
+    /** Clean a line for the voice: no markdown or symbols the speech engine would read out (voice tags stay). */
+    private fun speakable(s: String) = AudioTags.clean(
+        s.replace(Regex("[*_#`>|]"), "")
+            .replace("&", " and ")
+            .replace(Regex("\\s+"), " ")
+    )
 }

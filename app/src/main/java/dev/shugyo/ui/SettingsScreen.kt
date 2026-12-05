@@ -189,6 +189,11 @@ fun SettingsScreen() {
                     dev.shugyo.game.Sound.syncMusic()
                 }
                 ToggleRow(
+                    "Podcast studio voices",
+                    "Natural Gemini voices for podcast episodes, recorded with your Gemini key and saved for offline listening. Pick the voices on a set's Podcast screen. Off: the phone's own voices.",
+                    s.podStudio,
+                ) { v -> Prefs.update { it.copy(podStudio = v) } }
+                ToggleRow(
                     "Calm motion",
                     "Still backgrounds, no bursts, and creatures that hold still. Saves a little battery.",
                     s.calm,

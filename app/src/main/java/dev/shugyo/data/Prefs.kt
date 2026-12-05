@@ -29,6 +29,10 @@ data class Settings(
     val examBattle: Boolean = true,
     val soundOn: Boolean = true,             // battle sound effects
     val musicOn: Boolean = true,             // battle music          // mock exams as a boss battle (false: real test, answers at the end)
+    val podStudio: Boolean = true,           // podcast: natural Gemini voices (false: the phone's own voices)
+    val voiceSensei: String = "Charon",      // Gemini voice for Sensei
+    val voicePartner: String = "Zephyr",     // Gemini voice for your partner
+    val ttsModel: String = "",               // last Gemini speech model that worked
     val cardKinds: String = "tlocf",         // flashcard kinds shown: t terms, l concepts, o outcomes, c facts, f diagrams               // Calm motion: no drifting backgrounds or bursts; creatures hold still
     // Progress across every study set.
     val xp: Int = 0,
@@ -73,6 +77,10 @@ object Prefs {
             soundOn = sp.getBoolean("soundOn", d.soundOn),
             musicOn = sp.getBoolean("musicOn", d.musicOn),
             cardKinds = sp.getString("cardKinds", d.cardKinds) ?: d.cardKinds,
+            podStudio = sp.getBoolean("podStudio", d.podStudio),
+            voiceSensei = sp.getString("voiceSensei", d.voiceSensei) ?: d.voiceSensei,
+            voicePartner = sp.getString("voicePartner", d.voicePartner) ?: d.voicePartner,
+            ttsModel = sp.getString("ttsModel", d.ttsModel) ?: "",
             partner = sp.getInt("partner", d.partner),
             partnerName = sp.getString("partnerName", d.partnerName) ?: "",
             xp = sp.getInt("xp", d.xp),
@@ -111,6 +119,10 @@ object Prefs {
             .putBoolean("soundOn", s.soundOn)
             .putBoolean("musicOn", s.musicOn)
             .putString("cardKinds", s.cardKinds)
+            .putBoolean("podStudio", s.podStudio)
+            .putString("voiceSensei", s.voiceSensei)
+            .putString("voicePartner", s.voicePartner)
+            .putString("ttsModel", s.ttsModel)
             .putInt("partner", s.partner)
             .putString("partnerName", s.partnerName)
             .putInt("xp", s.xp)
