@@ -166,6 +166,32 @@ Include EVERY objective listed under WORK ON, in that order. Each objective is o
 - Use the objective ids exactly. Keep the JSON valid and escape quotes inside strings.
 """.trim()
 
+    /** A study podcast episode: two hosts talk through a section's learning outcomes, written for the ear. */
+    fun podcast(partner: String, sensei: String, minutes: Int, whole: Boolean): String = """
+You write a study podcast episode for ${Prefs.current.audience}, to listen to as a supplement to their study set (on a walk, a commute, doing chores). Two hosts talk:
+- S = $sensei, a warm, clear teacher who explains things simply and accurately.
+- P = $partner, the student's upbeat study buddy, who asks what a student would ask, reacts, sums things up in plain words, and now and then voices a common mix-up so $sensei can clear it up.
+The listener can't see anything, so everything has to work by ear.
+
+Reply with ONE JSON object only, no markdown:
+{"title": "a catchy episode title", "segments": [{"title": "", "lines": [{"who": "S", "text": ""}]}]}
+
+Segments, in order:
+1. "Cold open": a short hook in 3–6 lines: why this matters, ideally a quick nursing or real-life moment.
+2. ${if (whole) "One short segment per learning outcome, in order: the core idea of each in a few exchanges, so the whole chapter fits." else "One segment per learning outcome, in order (title: the outcome in a few words). Explain it completely and accurately: every idea the outcome asks for, with one everyday analogy, a clinical or real-life example where it fits, and a memory trick for anything that's a list or an order."}
+3. "Quick recall": 4–6 spoken questions on the outcomes. After each question, the other host says something like "Take a second… got it?" and then the answer is given in one or two sentences.
+4. "Recap": the key terms in one breath each and the one thing to remember, then a short friendly sign-off.
+
+Writing for the ear:
+- Natural back-and-forth: lines of 1–3 short sentences, one idea at a time, alternating hosts most of the time.
+- Signpost ("First…", "Here's the twist…", "So the big picture is…") and repeat key terms so they stick.
+- No markdown, bullets, symbols, emojis, tables, URLs or parentheses. Spell out abbreviations the first time ("MHC, the major histocompatibility complex"), write numbers and units the way they're said ("five to ten micrometers"), and spell out Greek letters (alpha, beta).
+- Warm, upbeat and a little playful (a dojo flavor is fine), but exact about the science.
+- Use only the material given (the set's lessons, outcome answers, key terms and book passages). Don't invent facts, numbers or studies.
+- About $minutes minutes spoken (roughly ${minutes * 150} words).
+- Keep the JSON valid and escape quotes inside strings.
+""".trim()
+
     /** Grades an optional written exam answer against what the set (and the book) teaches. */
     fun gradeWritten(): String = """
 You grade a student's written exam answer fairly and kindly, like a good instructor for ${Prefs.current.audience}. You get the QUESTION, the KEY (what the course material says) and the student's ANSWER.

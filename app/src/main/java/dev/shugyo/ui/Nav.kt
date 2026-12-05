@@ -23,6 +23,9 @@ sealed interface Route {
     data object Partner : Route
     /** Today's quests, coins and the shop. */
     data object Shop : Route
+    /** A set's podcast episodes, and the player for one. */
+    data class Podcast(val deckId: String) : Route
+    data class Episode(val deckId: String, val episodeId: String) : Route
     /** The exam hall: pick sets, length and pace. */
     data class ExamSetup(val deckId: String) : Route
     /** Taking the exam in progress ([dev.shugyo.data.Exam.current]). */

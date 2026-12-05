@@ -187,6 +187,8 @@ fun Root(activity: Activity) {
                 is Route.Trial -> TrialScreen(route.deckId, route.section)
                 Route.Partner -> Screen("Your partner") { StarterPicker(Modifier.weight(1f)) { Nav.back() } }
                 Route.Shop -> ShopScreen()
+                is Route.Podcast -> PodcastScreen(route.deckId)
+                is Route.Episode -> EpisodeScreen(route.deckId, route.episodeId)
             }
             }
         }

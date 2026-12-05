@@ -79,6 +79,7 @@ fun moodFor(r: Route): Mood = when (r) {
     Route.Settings -> Mood(LearnColor, NotesColor, "設")
     Route.Partner -> Mood(Gold, BattleColor, "友")
     Route.Shop -> Mood(Gold, Seal, "店")
+    is Route.Podcast, is Route.Episode -> Mood(NotesColor, LearnColor, "聴")
     is Route.DeckHome -> Mood(Seal, LearnColor, "本")
     is Route.Learn -> Mood(LearnColor, NotesColor, "学")
     is Route.Lesson, is Route.Player -> Mood(LearnColor, Gold, "道")

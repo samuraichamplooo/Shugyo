@@ -227,6 +227,19 @@ fun DeckScreen(deckId: String) {
                     ) { Nav.go(Route.ExamSetup(deck.id)) }
                 }
             }
+            item {
+                Row(Modifier.enter(4), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val eps = remember(deck.id, dev.shugyo.build.Podcasts.version.collectAsState().value) { dev.shugyo.build.Podcasts.episodes(deck.id) }
+                    ModeTile(
+                        "🎧", "Podcast", "Listen: Sensei and your partner talk it through", NotesColor,
+                        badge = if (eps.isEmpty()) "new" else "${eps.size} episodes", modifier = Modifier.weight(1f),
+                    ) { Nav.go(Route.Podcast(deck.id)) }
+                    ModeTile(
+                        "🎯", "Quests", "Daily quests, coins & the shop", Gold,
+                        badge = "🪙 ${dev.shugyo.data.Bag.state.collectAsState().value.coins}", modifier = Modifier.weight(1f),
+                    ) { Nav.go(Route.Shop) }
+                }
+            }
             if (deck.source.startsWith("http")) {
                 item {
                     Text(
