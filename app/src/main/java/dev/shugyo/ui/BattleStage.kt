@@ -417,7 +417,7 @@ fun BattleStage(bout: Bout, modifier: Modifier = Modifier, height: Dp = 220.dp) 
     val s = remember(bout) { StageState(bout) }
     val lively = Motion.lively
     androidx.compose.runtime.DisposableEffect(Unit) {
-        Sound.battleStart()
+        Sound.battleStart(Sound.trackFor(bout.kind.name, bout.befriends))
         onDispose { Sound.battleEnd() }
     }
     BoxWithConstraints(

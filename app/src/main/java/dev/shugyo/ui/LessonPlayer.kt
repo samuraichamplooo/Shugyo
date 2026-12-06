@@ -17,6 +17,10 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,6 +61,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.shugyo.ai.Coach
 import dev.shugyo.data.Beat
+import dev.shugyo.data.Cloze
+import dev.shugyo.data.Prefs
 import dev.shugyo.data.Deck
 import dev.shugyo.data.Objective
 import dev.shugyo.data.Stats
@@ -476,23 +482,233 @@ private fun DoneCard(o: Objective, sensei: Species, passed: Boolean, right: Int,
 
 
 /**
- * Teach your partner: explain the outcome in your own words. Explaining is one of the best ways to make
- * something stick. The AI grades it against the lesson and the book; a good one (3 of 4 or better)
- * fills the special meter for the Sensei's spar.
+ * Teach your partner, two ways (your pick is remembered): fill in the blanks (instant, on the phone), or
+ * explain the outcome in your own words (graded by the AI against the lesson and the book). Doing well
+ * either way fills the special meter for the Sensei's spar, once.
  */
 @Composable
 private fun TeachCard(deck: dev.shugyo.data.Deck, o: dev.shugyo.data.Objective, bout: Bout) {
+    val me = bout.me
+    val settings by Prefs.settings.collectAsState()
+    val puzzle = remember(deck, o) { Cloze.forObjective(deck, o) }
+    val charged = remember(o.id) { mutableStateOf(false) }
+    val fill = puzzle != null && settings.teachStyle == 1
+    Text("🎓 Teach ${me.first.name}", style = MaterialTheme.typography.titleLarge, color = Paper)
+    if (puzzle != null) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ModeChip("✏️ Fill the blanks", "Quick · instant check", fill, Modifier.weight(1f)) { Prefs.update { it.copy(teachStyle = 1) } }
+            ModeChip("🗣 Explain it", "Your own words · AI-graded", !fill, Modifier.weight(1f)) { Prefs.update { it.copy(teachStyle = 0) } }
+        }
+    }
+    if (fill && puzzle != null) FillBlanks(o, puzzle, bout, charged) else ExplainIt(deck, o, bout, charged)
+}
+
+@Composable
+private fun ModeChip(title: String, sub: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Column(
+        modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (on) LearnColor else CardHigh)
+            .border(1.dp, if (on) LearnColor else Line, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Text(title, color = if (on) Ink else Paper, fontWeight = FontWeight.Bold, fontSize = 14.sp, lineHeight = 18.sp)
+        Text(sub, color = if (on) Ink.copy(alpha = 0.7f) else Faint, fontSize = 11.sp, lineHeight = 14.sp)
+    }
+}
+
+/** The partner and their speech bubble, shared by both ways of teaching. */
+@Composable
+private fun TeachBubble(bout: Bout, cheer: Int, puzzled: Int, line: String) {
+    val me = bout.me
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        CreatureView(me.first, Modifier.size(88.dp), stage = me.second, cheerKey = cheer, hitKey = puzzled)
+        Spacer(Modifier.width(10.dp))
+        Box(
+            Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp))
+                .background(Paper)
+                .padding(12.dp),
+        ) {
+            Text(line, color = Ink, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+/**
+ * Fill in the blanks: the outcome's answer with its key terms taken out. Tap a blank, then a word from
+ * the bank. Right ones lock in green; wrong ones turn red until you fix them. 75% or better on the first
+ * check charges the special meter.
+ */
+@Composable
+private fun FillBlanks(o: dev.shugyo.data.Objective, pz: Cloze.Puzzle, bout: Bout, charged: MutableState<Boolean>) {
+    val me = bout.me
+    val n = pz.answers.size
+    val filled = remember(o.id, pz) { mutableStateListOf<String?>().apply { repeat(n) { add(null) } } }
+    // 0 not checked yet, 1 right (locked), 2 wrong.
+    val status = remember(o.id, pz) { mutableStateListOf<Int>().apply { repeat(n) { add(0) } } }
+    var sel by remember(o.id, pz) { mutableIntStateOf(0) }
+    var checks by remember(o.id, pz) { mutableIntStateOf(0) }
+    var revealed by remember(o.id, pz) { mutableStateOf(false) }
+    var cheer by remember(o.id) { mutableIntStateOf(0) }
+    var puzzled by remember(o.id) { mutableIntStateOf(0) }
+    val rightNow = status.count { it == 1 }
+    val wrongNow = status.count { it == 2 }
+    val perfect = rightNow == n
+
+    fun nextEmpty(from: Int): Int {
+        for (k in 0 until n) {
+            val i = (from + k) % n
+            if (filled[i] == null && status[i] != 1) return i
+        }
+        return -1
+    }
+
+    TeachBubble(
+        bout, cheer, puzzled,
+        when {
+            revealed -> "There it is! Read it through once more so it sticks."
+            perfect && checks == 1 -> "Every one right! ✨ I've got it now."
+            perfect -> "All fixed! ✨ Now I get it."
+            wrongNow > 0 -> "Close! $wrongNow to fix: tap the red ones and pick again."
+            else -> "Help me fill in my notes! What goes in each blank?"
+        },
+    )
+    Text("Outcome: ${o.text}", color = Soft, fontSize = 13.sp, lineHeight = 18.sp)
+    Text("Tap a blank, then a word from the bank. Tap a filled blank to clear it.", color = Faint, fontSize = 12.sp, lineHeight = 16.sp)
+    InkCard(Modifier.fillMaxWidth()) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            pz.items.forEach { item ->
+                when (item) {
+                    is Cloze.Item.Words -> Text(item.text, color = Paper, fontSize = 15.sp, lineHeight = 26.sp)
+                    is Cloze.Item.Gap -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        val i = item.index
+                        val word = filled[i]
+                        val st = status[i]
+                        val edge = when {
+                            st == 1 -> Good
+                            st == 2 -> Bad
+                            i == sel && word == null -> LearnColor
+                            else -> Line
+                        }
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(when (st) { 1 -> GoodDeep; 2 -> BadDeep; else -> CardHigh })
+                                .border(1.5.dp, edge, RoundedCornerShape(8.dp))
+                                .clickable(enabled = st != 1) {
+                                    if (word != null) {
+                                        filled[i] = null
+                                        status[i] = 0
+                                    }
+                                    sel = i
+                                }
+                                .widthIn(min = 64.dp)
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                word ?: "?",
+                                color = when {
+                                    word == null -> Faint
+                                    st == 1 -> Good
+                                    st == 2 -> Bad
+                                    else -> Paper
+                                },
+                                fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        if (item.after.isNotEmpty()) Text(item.after, color = Paper, fontSize = 15.sp, lineHeight = 26.sp)
+                    }
+                }
+            }
+        }
+    }
+    if (!perfect) {
+        Text("WORD BANK", style = Label)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            pz.bank.forEach { w ->
+                val used = filled.any { it != null && Cloze.norm(it) == Cloze.norm(w) }
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (used) CardHigh.copy(alpha = 0.4f) else CardHigh)
+                        .border(1.dp, if (used) Line.copy(alpha = 0.4f) else LearnColor.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                        .clickable(enabled = !used) {
+                            val target = if (sel in 0 until n && filled[sel] == null && status[sel] != 1) sel else nextEmpty(0)
+                            if (target >= 0) {
+                                filled[target] = w
+                                status[target] = 0
+                                dev.shugyo.game.Sound.play(dev.shugyo.game.Sound.Fx.BLIP_ME, 0.5f)
+                                sel = nextEmpty(target + 1)
+                            }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text(w, color = if (used) Faint.copy(alpha = 0.5f) else Paper, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+    }
+    if (charged.value && perfect) Text("⚡ Special meter charged for the spar!", color = Gold, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+    if (!perfect) {
+        BigButton(
+            "✓ Check",
+            {
+                checks++
+                for (i in 0 until n) if (status[i] == 0 && filled[i] != null) status[i] = if (pz.isRight(i, filled[i])) 1 else 2
+                val right = status.count { it == 1 }
+                if (right == n || (checks == 1 && right * 4 >= n * 3)) {
+                    cheer++
+                    dev.shugyo.game.Sound.play(dev.shugyo.game.Sound.Fx.WIN)
+                    Fx.burst(null, Gold, big = right == n)
+                    if (!charged.value) {
+                        charged.value = true
+                        bout.charge()
+                        Stats.award(20)
+                    }
+                } else {
+                    puzzled++
+                    dev.shugyo.game.Sound.play(dev.shugyo.game.Sound.Fx.WRONG, 0.6f)
+                }
+                sel = nextEmpty(0)
+            },
+            Modifier.fillMaxWidth(), color = LearnColor, textColor = Ink,
+            enabled = filled.all { it != null } && status.any { it == 0 },
+        )
+        if (checks > 0) {
+            GhostButton("Show the answers", {
+                for (i in 0 until n) {
+                    filled[i] = pz.answers[i]
+                    status[i] = 1
+                }
+                revealed = true
+            }, Modifier.fillMaxWidth())
+        }
+    }
+    if (perfect && !charged.value) {
+        Text("Got it. The special meter only charges on a strong first try. You'll get it next time!", color = Faint, fontSize = 13.sp, lineHeight = 18.sp)
+    }
+}
+
+/**
+ * Explain the outcome in your own words. Explaining is one of the best ways to make something stick.
+ * The AI grades it against the lesson and the book; a good one (3 of 4 or better) charges the special meter.
+ */
+@Composable
+private fun ExplainIt(deck: dev.shugyo.data.Deck, o: dev.shugyo.data.Objective, bout: Bout, chargedState: MutableState<Boolean>) {
     val me = bout.me
     var text by remember(o.id) { mutableStateOf("") }
     var busy by remember(o.id) { mutableStateOf(false) }
     var grade by remember(o.id) { mutableStateOf<dev.shugyo.data.WrittenGrade?>(null) }
     var error by remember(o.id) { mutableStateOf("") }
-    var charged by remember(o.id) { mutableStateOf(false) }
+    var charged by chargedState
     var cheer by remember(o.id) { mutableIntStateOf(0) }
     var puzzled by remember(o.id) { mutableIntStateOf(0) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val g = grade
-    Text("🎓 Teach ${me.first.name}", style = MaterialTheme.typography.titleLarge, color = Paper)
     Row(verticalAlignment = Alignment.CenterVertically) {
         CreatureView(me.first, Modifier.size(88.dp), stage = me.second, cheerKey = cheer, hitKey = puzzled)
         Spacer(Modifier.width(10.dp))

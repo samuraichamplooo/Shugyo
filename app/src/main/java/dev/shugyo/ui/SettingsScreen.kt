@@ -8,6 +8,8 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -184,10 +186,12 @@ fun SettingsScreen() {
                 ToggleRow("Sound effects", "Hits, chimes and the text box's blips in battles.", s.soundOn) { v ->
                     Prefs.update { it.copy(soundOn = v) }
                 }
-                ToggleRow("Battle music", "A chiptune loop while you battle.", s.musicOn) { v ->
+                ToggleRow("Battle music", "8-bit tracks in Japanese scales while you battle.", s.musicOn) { v ->
                     Prefs.update { it.copy(musicOn = v) }
                     dev.shugyo.game.Sound.syncMusic()
+                    if (!v) dev.shugyo.game.Sound.stopPreview()
                 }
+                if (s.musicOn) MusicPicker(s.musicTrack)
                 ToggleRow(
                     "Podcast studio voices",
                     "Natural Gemini voices for podcast episodes, recorded with your Gemini key and saved for offline listening. Pick the voices on a set's Podcast screen. Off: the phone's own voices.",
@@ -224,6 +228,36 @@ private fun ToggleRow(title: String, body: String, checked: Boolean, onChange: (
             if (body.isNotBlank()) Text(body, color = Faint, fontSize = 12.sp)
         }
         Switch(checked, onChange, colors = SwitchDefaults.colors(checkedTrackColor = Seal))
+    }
+}
+
+/** Which battle music plays: each mode its own track, or one you pick (tap one to hear a bit of it). */
+@Composable
+private fun MusicPicker(selected: String) {
+    DisposableEffect(Unit) { onDispose { dev.shugyo.game.Sound.stopPreview() } }
+    Column(Modifier.padding(bottom = 6.dp)) {
+        Text("Track", color = Paper)
+        Text("Each mode has its own, or pick one for every battle. Tap a track to hear a bit of it.", color = Faint, fontSize = 12.sp, lineHeight = 16.sp)
+        Spacer(Modifier.height(6.dp))
+        val options = listOf(Triple("", "Each mode its own", "Lessons, trials, quizzes, flashcards and exams each get a track")) + dev.shugyo.game.Sound.tracks
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            options.forEach { (id, title, about) ->
+                val on = id == selected
+                Column(
+                    Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (on) Seal else CardHigh)
+                        .clickable {
+                            Prefs.update { it.copy(musicTrack = id) }
+                            if (id.isEmpty()) dev.shugyo.game.Sound.stopPreview() else dev.shugyo.game.Sound.preview(id)
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    Text(title, color = Paper, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text(about, color = if (on) Paper.copy(alpha = 0.8f) else Faint, fontSize = 11.sp, lineHeight = 14.sp)
+                }
+            }
+        }
     }
 }
 

@@ -25,7 +25,14 @@ object Sound {
     @Volatile
     private var ready = false
     private var music: MediaPlayer? = null
-    private var musicFile: File? = null
+    /** Which track [music] is playing. */
+    private var playing = ""
+    /** Track files that are ready: id → file ("classic" plus [Music.tracks]). */
+    private val musicFiles = java.util.concurrent.ConcurrentHashMap<String, File>()
+    private var wantedTrack = "classic"
+    private var wildFlip = false
+    private var preview: MediaPlayer? = null
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private var musicWanted = 0
     private var foreground = true
     private lateinit var app: Context
@@ -47,9 +54,20 @@ object Sound {
                 pool = p
                 val m = File(dir, "battle.wav")
                 if (!m.exists()) m.writeBytes(wav(battleTheme()))
-                musicFile = m
+                musicFiles["classic"] = m
                 ready = true
-                syncMusic()
+                main.post { syncMusic() }
+                // The other tracks (made once, then kept): a battle that wanted one switches to it when ready.
+                for (t in Music.tracks) {
+                    val f = File(dir, "music_${t.id}_v$MUSIC_VERSION.wav")
+                    if (!f.exists()) {
+                        val tmp = File(dir, f.name + ".tmp")
+                        tmp.writeBytes(wav(t.make()))
+                        tmp.renameTo(f)
+                    }
+                    musicFiles[t.id] = f
+                    main.post { syncMusic() }
+                }
             } catch (e: Throwable) {
                 // No sound, then; the app works the same.
             }
@@ -68,10 +86,59 @@ object Sound {
         pool?.play(ids[f.ordinal], v, v, 1, 0, rate.coerceIn(0.5f, 2f))
     }
 
+    private const val MUSIC_VERSION = 1
+
+    /** The battle tracks to choose from: (id, title, what it's for). */
+    val tracks: List<Triple<String, String, String>>
+        get() = listOf(Triple("classic", "Dojo Classic", "The original battle theme")) + Music.tracks.map { Triple(it.id, it.title, it.about) }
+
+    /** The track for a kind of battle: each mode has its own; quizzes alternate between two. */
+    fun trackFor(kind: String, befriends: Boolean): String = when {
+        befriends -> "pagoda"
+        kind == "SENSEI" -> "bamboo"
+        kind == "GATEKEEPER" -> "shrine"
+        kind == "SHIHAN" -> "gate"
+        else -> {
+            wildFlip = !wildFlip
+            if (wildFlip) "neon" else "classic"
+        }
+    }
+
     /** A battle came on screen: the music plays while at least one is showing. */
-    fun battleStart() {
+    fun battleStart(track: String = "classic") {
+        wantedTrack = track
         musicWanted++
         syncMusic()
+    }
+
+    /** Plays a few seconds of a track (from Settings). */
+    fun preview(id: String) {
+        stopPreview()
+        val f = musicFiles[id] ?: return
+        try {
+            preview = MediaPlayer().apply {
+                setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                setDataSource(f.path)
+                prepare()
+                setVolume(0.4f, 0.4f)
+                start()
+            }
+            main.postDelayed(stopper, 12_000)
+        } catch (e: Throwable) {
+            stopPreview()
+        }
+    }
+
+    private val stopper = Runnable { stopPreview() }
+
+    fun stopPreview() {
+        main.removeCallbacks(stopper)
+        try {
+            preview?.release()
+        } catch (e: Throwable) {
+            // Gone.
+        }
+        preview = null
     }
 
     fun battleEnd() {
@@ -89,11 +156,24 @@ object Sound {
     @Synchronized
     fun syncMusic() {
         val want = ready && musicWanted > 0 && foreground && Prefs.current.musicOn
+        // Your pick in Settings, else the battle's own track, else the classic while it's being made.
+        val pick = Prefs.current.musicTrack
+        val track = when {
+            pick.isNotEmpty() && musicFiles.containsKey(pick) -> pick
+            musicFiles.containsKey(wantedTrack) -> wantedTrack
+            else -> "classic"
+        }
         try {
+            if (want && music != null && playing != track) {
+                music?.release()
+                music = null
+            }
             if (want) {
+                val file = musicFiles[track] ?: return
                 val m = music ?: MediaPlayer().also { mp ->
                     mp.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-                    mp.setDataSource(musicFile!!.path)
+                    mp.setDataSource(file.path)
+                    playing = track
                     mp.isLooping = true
                     mp.prepare()
                     mp.setVolume(0.32f, 0.32f)
