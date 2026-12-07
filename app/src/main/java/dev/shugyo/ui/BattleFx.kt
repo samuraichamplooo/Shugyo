@@ -10,6 +10,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,6 +40,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
+import kotlinx.coroutines.launch
 
 /**
  * Status conditions, like the games. On your partner they sap the special meter (and in quizzes and
@@ -234,5 +238,80 @@ internal fun Shout(e: Pair<Long, String>?, me: Boolean, modifier: Modifier) {
             e.second, color = if (me) Color(0xFF2A0A12) else Color.White,
             fontWeight = FontWeight.Black, fontSize = 13.sp, lineHeight = 15.sp, maxLines = 1,
         )
+    }
+}
+
+// ================================================================ small icons
+
+/** A modern microphone: rounded capsule, cradle and stand, drawn in [c]. */
+internal fun DrawScope.micGlyph(c: Color) {
+    val w = size.width
+    val h = size.height
+    val cx = w / 2
+    val st = w * 0.11f
+    drawRoundRect(c, Offset(cx - w * 0.17f, h * 0.06f), androidx.compose.ui.geometry.Size(w * 0.34f, h * 0.5f), androidx.compose.ui.geometry.CornerRadius(w * 0.17f))
+    drawArc(c, 0f, 180f, false, Offset(cx - w * 0.3f, h * 0.24f), androidx.compose.ui.geometry.Size(w * 0.6f, h * 0.48f), style = Stroke(st, cap = StrokeCap.Round))
+    drawLine(c, Offset(cx, h * 0.73f), Offset(cx, h * 0.9f), st, cap = StrokeCap.Round)
+    drawLine(c, Offset(cx - w * 0.17f, h * 0.92f), Offset(cx + w * 0.17f, h * 0.92f), st, cap = StrokeCap.Round)
+}
+
+/** A line-style speaker, with sound waves, or crossed out when [muted]. */
+internal fun DrawScope.speakerGlyph(c: Color, muted: Boolean) {
+    val w = size.width
+    val h = size.height
+    val st = w * 0.1f
+    val body = Path().apply {
+        moveTo(w * 0.08f, h * 0.38f)
+        lineTo(w * 0.26f, h * 0.38f)
+        lineTo(w * 0.48f, h * 0.18f)
+        lineTo(w * 0.48f, h * 0.82f)
+        lineTo(w * 0.26f, h * 0.62f)
+        lineTo(w * 0.08f, h * 0.62f)
+        close()
+    }
+    drawPath(body, c)
+    if (muted) {
+        drawLine(c, Offset(w * 0.64f, h * 0.36f), Offset(w * 0.92f, h * 0.64f), st, cap = StrokeCap.Round)
+        drawLine(c, Offset(w * 0.92f, h * 0.36f), Offset(w * 0.64f, h * 0.64f), st, cap = StrokeCap.Round)
+    } else {
+        for (r in listOf(0.2f, 0.36f)) {
+            drawArc(
+                c, -48f, 96f, false, Offset(w * 0.48f - w * r, h * 0.5f - w * r),
+                androidx.compose.ui.geometry.Size(w * r * 2, w * r * 2), style = Stroke(st, cap = StrokeCap.Round),
+            )
+        }
+    }
+}
+
+/**
+ * "Say it": a small pill with a microphone and あ. Tap it to hear the Japanese in [text] spoken slowly.
+ */
+@Composable
+internal fun SayButton(text: String, modifier: Modifier = Modifier, compact: Boolean = false) {
+    val bump = remember { Animatable(0f) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    androidx.compose.foundation.layout.Row(
+        modifier
+            .graphicsLayer {
+                val k = bump.value
+                val s = 1f + 0.14f * sin(k * PI.toFloat())
+                scaleX = s
+                scaleY = s
+            }
+            .clip(RoundedCornerShape(50))
+            .background(Brush.horizontalGradient(listOf(Color(0xFFFF5A6E), Color(0xFFA34BFF))))
+            .clickable {
+                dev.shugyo.game.Speak.say(text)
+                scope.launch {
+                    bump.snapTo(0f)
+                    bump.animateTo(1f, tween(420))
+                }
+            }
+            .padding(horizontal = if (compact) 7.dp else 9.dp, vertical = if (compact) 3.dp else 5.dp),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+    ) {
+        Canvas(Modifier.size(if (compact) 12.dp else 14.dp)) { micGlyph(Color.White) }
+        androidx.compose.foundation.layout.Spacer(Modifier.width(3.dp))
+        Text("あ", color = Color.White, fontWeight = FontWeight.Black, fontSize = if (compact) 11.sp else 12.sp, lineHeight = 13.sp)
     }
 }

@@ -894,6 +894,25 @@ fun BattleStage(bout: Bout, modifier: Modifier = Modifier, height: Dp = 220.dp) 
                         },
                 )
             }
+            // Sound on/off: small and out of the way, top right.
+            val settings by Prefs.settings.collectAsState()
+            val muted = !settings.soundOn && !settings.musicOn
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .zIndex(6f)
+                    .padding(6.dp)
+                    .size(26.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(Color.Black.copy(alpha = 0.28f))
+                    .clickable {
+                        Prefs.update { it.copy(soundOn = muted, musicOn = muted) }
+                        Sound.syncMusic()
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(Modifier.size(14.dp)) { speakerGlyph(Color.White.copy(alpha = if (muted) 0.6f else 0.9f), muted) }
+            }
             TextBox(
                 s, meName, foe.name, bout.me.first.element.dark, foe.element.dark,
                 Modifier
@@ -1882,8 +1901,6 @@ private fun TextBox(s: StageState, meName: String, foeName: String, meColor: Col
             delay(18)
         }
     }
-    val settings by Prefs.settings.collectAsState()
-    val muted = !settings.soundOn && !settings.musicOn
     Box(modifier.fillMaxWidth()) {
         Box(
             Modifier
@@ -1894,7 +1911,7 @@ private fun TextBox(s: StageState, meName: String, foeName: String, meColor: Col
                 .background(Color.White)
                 .border(3.dp, PlateLine, RoundedCornerShape(12.dp))
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { shown = full.length }
-                .padding(start = 12.dp, end = if (s.who == Who.ME && dev.shugyo.game.Speak.hasJapanese(s.text)) 84.dp else 44.dp, top = 6.dp, bottom = 6.dp),
+                .padding(start = 12.dp, end = if (s.who == Who.ME && dev.shugyo.game.Speak.hasJapanese(s.text)) 62.dp else 12.dp, top = 6.dp, bottom = 6.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
             Text(
@@ -1904,31 +1921,8 @@ private fun TextBox(s: StageState, meName: String, foeName: String, meColor: Col
         }
         // Japanese in the line: hear how it's said.
         if (s.who == Who.ME && dev.shugyo.game.Speak.hasJapanese(s.text)) {
-            Box(
-                Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(top = 8.dp, end = 44.dp)
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFFFFF1D6))
-                    .clickable { dev.shugyo.game.Speak.say(s.text) },
-                contentAlignment = Alignment.Center,
-            ) { Text("🔊", fontSize = fsp(15f)) }
+            SayButton(s.text, Modifier.align(Alignment.CenterEnd).padding(top = 8.dp, end = 10.dp))
         }
-        // Sound on/off, right in the battle.
-        Box(
-            Modifier
-                .align(Alignment.CenterEnd)
-                .padding(top = 8.dp, end = 6.dp)
-                .size(34.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xFFF6EDEF))
-                .clickable {
-                    Prefs.update { it.copy(soundOn = muted, musicOn = muted) }
-                    Sound.syncMusic()
-                },
-            contentAlignment = Alignment.Center,
-        ) { Text(if (muted) "🔇" else "🔊", fontSize = fsp(16f)) }
         if (s.who != Who.SYS && s.text.isNotEmpty()) {
             Text(
                 if (s.who == Who.ME) meName else foeName,

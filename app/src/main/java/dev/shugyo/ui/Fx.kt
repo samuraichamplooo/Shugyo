@@ -418,14 +418,7 @@ fun BuddyBubble(modifier: Modifier = Modifier) {
             }
             if (dev.shugyo.game.Speak.hasJapanese(ja)) {
                 // Hear how it's said.
-                Text(
-                    "🔊", fontSize = 15.sp,
-                    modifier = Modifier
-                        .padding(start = 6.dp)
-                        .clip(androidx.compose.foundation.shape.CircleShape)
-                        .clickable { dev.shugyo.game.Speak.say(ja) }
-                        .padding(4.dp),
-                )
+                SayButton(ja, Modifier.padding(start = 6.dp), compact = true)
             }
         }
     }
