@@ -19,8 +19,8 @@ object Bag {
         val tea: Int = 0,
         /** Right answers left on the Focus Tea you drank (double XP while > 0). */
         val teaLeft: Int = 0,
-        val themes: Set<String> = setOf("dojo"),
-        val theme: String = "dojo",
+        val themes: Set<String> = setOf("dojo", "mix"),
+        val theme: String = "mix",
         val day: Long = 0,
         val quests: List<String> = emptyList(),
         val progress: Map<String, Int> = emptyMap(),
@@ -64,6 +64,7 @@ object Bag {
     class Theme(val id: String, val emoji: String, val name: String, val price: Int)
 
     val themes = listOf(
+        Theme("mix", "🎲", "Mix it up: a new stage every dojo", 0),
         Theme("dojo", "🥋", "Dojo", 0),
         Theme("sakura", "🌸", "Sakura Garden", 80),
         Theme("night", "🌙", "Moonlit Night", 80),
@@ -89,8 +90,8 @@ object Bag {
             guard = p.getInt("guard", 1),
             tea = p.getInt("tea", 0),
             teaLeft = p.getInt("teaLeft", 0),
-            themes = p.getStringSet("themes", null)?.toSet() ?: setOf("dojo"),
-            theme = p.getString("theme", "dojo") ?: "dojo",
+            themes = (p.getStringSet("themes", null)?.toSet() ?: emptySet()) + "dojo" + "mix",
+            theme = (p.getString("theme", "mix") ?: "mix").let { if (it == "dojo" && !p.getBoolean("mix1", false)) "mix" else it },
             day = p.getLong("day", 0),
             quests = p.getString("quests", "").orEmpty().split(",").filter { it.isNotBlank() },
             progress = p.getString("progress", "").orEmpty().split(",").mapNotNull {
@@ -105,6 +106,7 @@ object Bag {
             worn = p.getStringSet("worn", null)?.toSet() ?: emptySet(),
         )
         rollDay()
+        p.edit().putBoolean("mix1", true).apply()
     }
 
     @Synchronized

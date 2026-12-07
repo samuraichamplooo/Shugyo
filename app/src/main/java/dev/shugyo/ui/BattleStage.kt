@@ -568,6 +568,14 @@ internal object K {
     const val DISC = 30
     const val NOVA = 31
     const val WAVE = 32
+    // Glow, impact frames and weapons (see BattleWeapons.kt).
+    const val GLOW = 33
+    const val IMPACT = 34
+    const val GLINT = 35
+    const val SWING = 36
+    const val SLICE = 37
+    const val BLADEWAVE = 38
+    const val STAFF = 39
 }
 
 internal class FloatText(val id: Long, val text: String, val color: Color, val at: Offset, val big: Boolean, val comic: Boolean = false)
@@ -631,6 +639,9 @@ internal class StageState(b: Bout) {
     var lastMeStyle: Style? = null
     var lastFoeStyle: Style? = null
     var lastSuper = ""
+    var lastTech = ""
+    /** Your partner's weapon is out of its sheath (off its back) for a technique. */
+    var bladeOut by mutableStateOf(false)
     private var ids = 0L
 
     fun shout(me: Boolean, t: String) {
@@ -750,7 +761,9 @@ fun BattleStage(bout: Bout, modifier: Modifier = Modifier, height: Dp = 220.dp) 
 
         val meName = bout.me.first.name
         val foe = bout.foe
-        val theme = dev.shugyo.data.Bag.state.collectAsState().value.theme
+        val bagNow = dev.shugyo.data.Bag.state.collectAsState().value
+        val chosen = bagNow.theme
+        val theme = remember(bout, chosen) { arenaFor(chosen, bout.foe.key + bout.foeTitle) }
         Box(
             Modifier
                 .fillMaxSize()
@@ -848,6 +861,7 @@ fun BattleStage(bout: Bout, modifier: Modifier = Modifier, height: Dp = 220.dp) 
                     power = s.mePower, hurt = s.meHurt, windKey = s.meWind,
                     tremble = s.meStatus == Status.PARALYZE, sleepy = s.meStatus == Status.SLEEP, woozy = s.meStatus == Status.DAZE,
                     tint = statusTint(s.meStatus) ?: Color.Unspecified,
+                    outfit = if (s.bladeOut) bagNow.worn - Weapons.ids else null,
                 )
                 StatusOverlay(s.meStatus, Modifier.fillMaxSize())
                 Emote(s.meEmote, Modifier.align(Alignment.TopEnd))
@@ -930,7 +944,18 @@ fun BattleStage(bout: Bout, modifier: Modifier = Modifier, height: Dp = 220.dp) 
 private fun lerpC(a: Color, b: Color, f: Float) = androidx.compose.ui.graphics.lerp(a, b, f)
 
 /** The sky for a stage theme (bought in the shop); the Dojo takes its colours from the two fighters. */
+/** The stages "Mix it up" picks from: each dojo, gate and boss gets its own (the same one every visit). */
+private val arenas = listOf("dojo", "bamboo", "maple", "snow", "dusk", "mist", "sakura", "night", "sea", "volcano", "shrine")
+
+private fun arenaFor(theme: String, key: String): String =
+    if (theme != "mix") theme else arenas[(key.hashCode() and 0x7fffffff) % arenas.size]
+
 private fun sky(theme: String, foe: Element, me: Element): List<Color> = when (theme) {
+    "bamboo" -> listOf(Color(0xFFCDEBB0), Color(0xFF4E8B4A), Color(0xFF14301A))
+    "maple" -> listOf(Color(0xFFFFC98A), Color(0xFFD2561F), Color(0xFF3A1508))
+    "snow" -> listOf(Color(0xFFEAF4FF), Color(0xFF8FB3D9), Color(0xFF243652))
+    "dusk" -> listOf(Color(0xFFFFA6C9), Color(0xFF7B4FB8), Color(0xFF1A1036))
+    "mist" -> listOf(Color(0xFFC4DED9), Color(0xFF5E8C8A), Color(0xFF1B3230))
     "sakura" -> listOf(Color(0xFFF7B6C8), Color(0xFFB5577A), Color(0xFF3A1626))
     "night" -> listOf(Color(0xFF0B1540), Color(0xFF1E2C5E), Color(0xFF0A0F24))
     "sea" -> listOf(Color(0xFF7FD3F5), Color(0xFF2E86C1), Color(0xFF0F3D63))
@@ -944,7 +969,100 @@ private fun DrawScope.scenery(theme: String) {
     val w = size.width
     val h = size.height
     val r = Random(theme.hashCode())
+    val d = density
     when (theme) {
+        "bamboo" -> {
+            drawCircle(Brush.radialGradient(listOf(Color(0x99FFFBD6), Color.Transparent), Offset(w * 0.5f, 0f), h * 0.7f), h * 0.7f, Offset(w * 0.5f, 0f))
+            repeat(11) { i ->
+                val x = (i + r.nextFloat() * 0.6f) * w / 10.5f
+                val bw = w * (0.018f + r.nextFloat() * 0.014f)
+                val far = i % 2 == 0
+                val c = if (far) Color(0xFF6FA35F) else Color(0xFF2F6B34)
+                val a = if (far) 0.45f else 0.8f
+                drawRect(c, Offset(x, 0f), Size(bw, h), alpha = a)
+                var y = r.nextFloat() * h * 0.2f
+                while (y < h) {
+                    drawRect(Color(0xFFB8D99A), Offset(x - bw * 0.1f, y), Size(bw * 1.2f, 1.6f * d), alpha = a)
+                    if (r.nextFloat() < 0.35f) {
+                        val leaf = Offset(x + bw, y)
+                        rotate(-25f - r.nextFloat() * 30f, leaf) { drawOval(c, Offset(leaf.x, leaf.y - 2.5f * d), Size(16 * d, 5 * d), alpha = a) }
+                    }
+                    y += h * (0.16f + r.nextFloat() * 0.08f)
+                }
+            }
+        }
+        "maple" -> {
+            drawCircle(Color(0xFFFFE3A8).copy(alpha = 0.75f), h * 0.16f, Offset(w * 0.3f, h * 0.3f))
+            val hill = Path().apply {
+                moveTo(0f, h * 0.62f)
+                quadraticBezierTo(w * 0.25f, h * 0.42f, w * 0.5f, h * 0.58f)
+                quadraticBezierTo(w * 0.78f, h * 0.38f, w, h * 0.55f)
+                lineTo(w, h); lineTo(0f, h); close()
+            }
+            drawPath(hill, Color(0xFF4A1A0A).copy(alpha = 0.55f))
+            val leaves = listOf(Color(0xFFE8452C), Color(0xFFFF8C1A), Color(0xFFFFC13B), Color(0xFFB8261A))
+            repeat(16) {
+                val c = Offset(r.nextFloat() * w, r.nextFloat() * h * 0.85f)
+                rotate(r.nextFloat() * 360f, c) { drawPath(star(c, (5 + r.nextFloat() * 4) * d, 5), leaves[it % leaves.size], alpha = 0.85f) }
+            }
+        }
+        "snow" -> {
+            fun peak(x: Float, top: Float, half: Float, c: Color) {
+                val p = Path().apply { moveTo(x - half, h * 0.7f); lineTo(x, top); lineTo(x + half, h * 0.7f); close() }
+                drawPath(p, c)
+                val cap = Path().apply {
+                    moveTo(x - half * 0.32f, top + (h * 0.7f - top) * 0.32f); lineTo(x, top); lineTo(x + half * 0.32f, top + (h * 0.7f - top) * 0.32f)
+                    lineTo(x + half * 0.12f, top + (h * 0.7f - top) * 0.26f); lineTo(x - half * 0.05f, top + (h * 0.7f - top) * 0.36f); close()
+                }
+                drawPath(cap, Color.White, alpha = 0.95f)
+            }
+            peak(w * 0.28f, h * 0.12f, w * 0.3f, Color(0xFF5F7FA6).copy(alpha = 0.8f))
+            peak(w * 0.62f, h * 0.22f, w * 0.26f, Color(0xFF4A678C).copy(alpha = 0.85f))
+            peak(w * 0.92f, h * 0.18f, w * 0.22f, Color(0xFF5F7FA6).copy(alpha = 0.7f))
+            repeat(40) { drawCircle(Color.White, (0.8f + r.nextFloat() * 1.8f) * d, Offset(r.nextFloat() * w, r.nextFloat() * h), alpha = 0.5f + r.nextFloat() * 0.4f) }
+        }
+        "dusk" -> {
+            repeat(14) { drawCircle(Color.White, (0.6f + r.nextFloat() * 1.1f) * d, Offset(r.nextFloat() * w, r.nextFloat() * h * 0.35f), alpha = 0.3f + r.nextFloat() * 0.5f) }
+            val m = Offset(w * 0.2f, h * 0.2f)
+            drawCircle(Brush.radialGradient(listOf(Color(0x55FFE9F2), Color.Transparent), m, h * 0.3f), h * 0.3f, m)
+            drawCircle(Color(0xFFFFF0F5), h * 0.08f, m)
+            drawCircle(Color(0xFFCA83C2), h * 0.075f, Offset(m.x + h * 0.035f, m.y - h * 0.02f))
+            // A pagoda on the hill.
+            val c = Color(0xFF1A0F2E).copy(alpha = 0.85f)
+            val px = w * 0.5f
+            var y = h * 0.62f
+            for (tier in 0 until 4) {
+                val half = w * (0.1f - tier * 0.018f)
+                val roof = Path().apply { moveTo(px - half * 1.25f, y); lineTo(px + half * 1.25f, y); lineTo(px + half * 0.7f, y - h * 0.04f); lineTo(px - half * 0.7f, y - h * 0.04f); close() }
+                drawPath(roof, c)
+                drawRect(c, Offset(px - half * 0.6f, y - h * 0.09f), Size(half * 1.2f, h * 0.05f))
+                y -= h * 0.09f
+            }
+            drawLine(c, Offset(px, y + h * 0.02f), Offset(px, y - h * 0.06f), 2 * d)
+            drawRect(c, Offset(0f, h * 0.62f), Size(w, h * 0.38f), alpha = 0.6f)
+        }
+        "mist" -> {
+            val layers = listOf(Color(0xFF8FB5B0) to 0.34f, Color(0xFF5E8C8A) to 0.46f, Color(0xFF345E5B) to 0.58f)
+            layers.forEachIndexed { i, (c, base) ->
+                val p = Path().apply {
+                    moveTo(0f, h)
+                    lineTo(0f, h * base)
+                    var x = 0f
+                    while (x < w) {
+                        val nx = x + w * (0.12f + r.nextFloat() * 0.14f)
+                        quadraticBezierTo((x + nx) / 2, h * (base - 0.12f - r.nextFloat() * 0.12f), nx, h * (base + r.nextFloat() * 0.04f))
+                        x = nx
+                    }
+                    lineTo(w, h); close()
+                }
+                drawPath(p, c, alpha = 0.75f)
+                drawRect(
+                    Brush.verticalGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.28f), Color.Transparent), h * (base - 0.02f), h * (base + 0.14f)),
+                    Offset(0f, h * (base - 0.02f)), Size(w, h * 0.16f),
+                )
+                if (i == 0) drawCircle(Color(0xFFF2FFF8).copy(alpha = 0.6f), h * 0.07f, Offset(w * 0.7f, h * 0.14f))
+            }
+        }
         "sakura" -> {
             drawCircle(Color(0xFFFFD1DC).copy(alpha = 0.55f), w * 0.16f, Offset(w * 0.08f, h * 0.02f))
             drawCircle(Color(0xFFFFC1D0).copy(alpha = 0.45f), w * 0.12f, Offset(w * 0.24f, -h * 0.02f))
@@ -1016,6 +1134,7 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
     meLeap.snapTo(0f)
     foeLeap.snapTo(0f)
     foeLift.snapTo(0f)
+    bladeOut = false
     if (act !is Act.Line && act !is Act.Charge) dark.snapTo(0f)
 
     when (act) {
@@ -1104,36 +1223,47 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
                 shout(true, Lines.bigCry.random())
                 Sound.play(Sound.Fx.CHARGE)
                 wait(600)
-                val sup = pickSuper(b)
-                if (lively) cut = now() to sup.name
+                val weapon = Weapons.worn()
+                val finisher = if (weapon != null && Random.nextFloat() < 0.4f) weapon.finisher else null
+                val sup = if (finisher == null) pickSuper(b) else null
+                val title = finisher?.first ?: sup!!.name
+                if (lively) cut = now() to title
                 Sound.play(Sound.Fx.SPECIAL)
-                say(Who.SYS, "$meName unleashed ${sup.name}!")
+                say(Who.SYS, "$meName unleashed $title!")
                 wait(1400)
                 shots.add(Shot(K.LINES, to, to, Color.White, now(), 800, 0))
-                superMove(this, sup, b, g) { wait(it) }
+                if (weapon != null && finisher != null) weaponAttack(this, weapon, finisher.second, g, true) { wait(it) }
+                else superMove(this, sup!!, b, g) { wait(it) }
             } else {
-                val style = pickStyle(true, act.level >= 1)
+                val weapon = Weapons.worn()
+                val tech = weapon?.let { pickTech(it, act.level) }
+                val style = if (tech == null) pickStyle(true, act.level >= 1) else Style.SHOT
                 shout(true, if (act.level >= 2) Lines.bigCry.random() else Lines.cry.random())
-                say(Who.SYS, "$meName used ${moveName(e, style, Lines.signature())}!")
+                say(Who.SYS, "$meName used ${tech?.first ?: moveName(e, style, Lines.signature())}!")
                 wait(240)
                 mePower = 1.3f + act.level * 0.35f
                 Sound.play(Sound.Fx.WHOOSH, 0.7f)
                 launch { meGlow.animateTo(0f, tween(300)) }
                 if (act.level >= 2) shots.add(Shot(K.LINES, to, to, Color.White, now(), 600, 0))
-                attack(this, true, e, style, g, act.level >= 1) { wait(it) }
+                if (weapon != null && tech != null) weaponAttack(this, weapon, tech.second, g, act.level >= 1) { wait(it) }
+                else attack(this, true, e, style, g, act.level >= 1) { wait(it) }
             }
             // Impact: the foe is rocked back, the stage punches in, sparks fly.
             foeHurt = 1.2f + act.level * 0.45f
-            foeHit++
             shots.add(Shot(K.RING, to, to, e.main, now(), 440, act.level))
             shots.add(Shot(K.BURST, to, to, e.main, now(), 520, act.level))
             shots.add(Shot(K.SPARKS, to, to, e.main, now(), 520, act.level))
             if (act.level >= 2) shots.add(Shot(K.CROSS, to, to, Color.White, now(), 380, 0))
             if (e == Element.EMBER) shots.add(Shot(K.FLAME, to, to, e.main, now(), 800, 0))
+            shots.add(Shot(K.GLOW, to, to, e.main, now(), 560, act.level))
+            if (lively && (act.level >= 2 || act.special)) shots.add(Shot(K.IMPACT, to, to, Color.White, now(), 150, 0))
             Sound.play(Sound.Fx.SMASH, (0.55f + act.level * 0.15f).coerceAtMost(1f))
             Sound.play(if (act.level >= 2) Sound.Fx.CRIT else Sound.Fx.HIT)
             shownFoe = act.foeTo
             shownSp = act.spTo
+            // Hit-stop: the blow lands and everything holds for a beat before the foe flies back.
+            if (lively) delay(55L + act.level * 30L + (if (act.special) 60L else 0L))
+            foeHit++
             launch { punch(act.level) }
             launch { knock(false, 0.45f + act.level * 0.25f) }
             launch { flashOnce(Color.White) }
@@ -1328,11 +1458,15 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
             shots.add(Shot(K.SLASH, to, to, Color(0xFFFF8AA0), now(), 420, 0))
             shots.add(Shot(K.SPARKS, to, to, Color(0xFFFF4D6D), now(), 520, if (act.heavy) 2 else 1))
             if (act.heavy) shots.add(Shot(K.CROSS, to, to, Color(0xFFFF6B81), now(), 380, 0))
+            shots.add(Shot(K.GLOW, to, to, Color(0xFFFF3D5E), now(), 520, if (act.heavy) 2 else 0))
+            if (lively && act.heavy) shots.add(Shot(K.IMPACT, to, to, Color.White, now(), 130, 0))
             meHurt = if (act.heavy) 2f else 1.5f
-            meHit++
             Sound.play(Sound.Fx.SMASH, if (act.heavy) 0.95f else 0.65f)
             Sound.play(Sound.Fx.HURT)
             shownMe = act.meTo
+            // Hit-stop, then the knockback.
+            if (lively) delay(if (act.heavy) 110L else 60L)
+            meHit++
             launch { punch(if (act.heavy) 2 else 1) }
             launch { knock(true, if (act.heavy) 1f else 0.6f) }
             launch { flashOnce(Color(0xFFFF3D5E)) }
@@ -1633,7 +1767,8 @@ private fun DrawScope.drawShot(s: Shot, k: Float) {
                 val a = (i.toFloat() / n) * 2 * PI.toFloat() + r.nextFloat() * 0.4f
                 val dist = (40 + r.nextFloat() * 34) * d * e
                 val c = if (i % 3 == 0) Color.White else s.c
-                drawCircle(c, 4.5f * d * (1 - k * 0.8f), Offset(t.x + cos(a) * dist, t.y + sin(a) * dist), alpha = 1 - k * 0.8f)
+                val fall = 26 * d * k * k
+                drawCircle(c, 4.5f * d * (1 - k * 0.8f), Offset(t.x + cos(a) * dist, t.y + sin(a) * dist + fall), alpha = 1 - k * 0.8f, blendMode = androidx.compose.ui.graphics.BlendMode.Plus)
             }
         }
         K.RING -> {
@@ -1725,6 +1860,7 @@ private fun DrawScope.drawShot(s: Shot, k: Float) {
             drawCircle(c, 5 * d * (1 - k), Offset(x, t.y - rise), alpha = 1 - k)
         }
         in K.LOB..K.WAVE -> drawMoveShot(s, k)
+        in K.GLOW..K.STAFF -> drawFxShot(s, k)
         K.SPARKS -> {
             // Streaks flying out of the impact (more for a stronger hit).
             val n = 10 + s.seed.coerceIn(0, 3) * 5
@@ -1736,7 +1872,7 @@ private fun DrawScope.drawShot(s: Shot, k: Float) {
                 val dy = sin(ang)
                 val p1 = Offset(t.x + dx * reach * e, t.y + dy * reach * e)
                 val p0 = Offset(t.x + dx * reach * e * 0.55f, t.y + dy * reach * e * 0.55f)
-                drawLine(if (i % 3 == 0) Color.White else s.c, p0, p1, (3.2f - 2.2f * k) * d, cap = StrokeCap.Round, alpha = 1 - k)
+                drawLine(if (i % 3 == 0) Color.White else s.c, p0, p1, (3.2f - 2.2f * k) * d, cap = StrokeCap.Round, alpha = 1 - k, blendMode = androidx.compose.ui.graphics.BlendMode.Plus)
             }
         }
         K.LINES -> {

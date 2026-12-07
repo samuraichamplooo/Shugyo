@@ -188,7 +188,7 @@ private fun GearRow(g: Gear.Item, worn: Boolean, owned: Boolean, coins: Int, try
                     val (have, need) = goal.progress(record)
                     "🔒 ${goal.text}" + if (need > 1) " ($have/$need)" else ""
                 } else {
-                    g.what
+                    g.what + (Weapons.describe(g.id)?.let { "\n⚔️ $it" } ?: "")
                 }
                 Text(line, color = Faint, fontSize = 13.sp, lineHeight = 17.sp)
             }

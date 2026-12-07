@@ -66,7 +66,7 @@ internal fun Geo.dashTo(mine: Boolean): Offset =
         Offset(me.x + meBox * 0.5f - foeBox / 2 - foeX, me.y - meBox * 0.05f - foeBox * 0.55f - foeY)
     }
 
-private suspend fun StageState.dashIn(scope: CoroutineScope, me: Boolean, ms: Int, leap: Boolean) {
+internal suspend fun StageState.dashIn(scope: CoroutineScope, me: Boolean, ms: Int, leap: Boolean) {
     val d = if (me) meDash else foeDash
     if (leap) {
         val l = if (me) meLeap else foeLeap
@@ -78,7 +78,7 @@ private suspend fun StageState.dashIn(scope: CoroutineScope, me: Boolean, ms: In
     d.animateTo(1f, tween(ms, easing = if (leap) LinearEasing else FastOutLinearInEasing))
 }
 
-private fun StageState.dashBack(scope: CoroutineScope, me: Boolean, after: Long = 220) {
+internal fun StageState.dashBack(scope: CoroutineScope, me: Boolean, after: Long = 220) {
     val d = if (me) meDash else foeDash
     scope.launch {
         delay(after)
