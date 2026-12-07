@@ -1141,7 +1141,7 @@ private fun NinjaRun(kit: GameKit, ctl: GameCtl, playing: Boolean, partner: Pair
         fun yAt(z: Float) = horizon + (base - horizon) * (s(z) - s1) / (1 - s1)
         val laneW = w * 0.29f
         fun xAt(z: Float, lane: Float) = w / 2 + (lane - 1f) * laneW * s(z) / s(0f)
-        val meZ = 0.1f
+        val meZ = 0.03f
         val things = remember { mutableListOf<Thing>() }
         val gates = remember { mutableListOf<Gate>() }
         val sparks = remember { mutableListOf<Spark>() }
@@ -1176,7 +1176,7 @@ private fun NinjaRun(kit: GameKit, ctl: GameCtl, playing: Boolean, partner: Pair
         val airborne = { jumpT >= 0f && sin((jumpT / 0.7f) * Math.PI.toFloat()) > 0.25f }
         val tick = frames(playing) { dt ->
             sparks.step(dt)
-            val speed = 0.34f + ctl.solved * 0.025f
+            val speed = 0.26f + ctl.solved * 0.02f
             scroll += dt * speed
             laneX += (lane - laneX) * min(1f, dt * 16f)
             if (jumpT >= 0f) {
@@ -1373,24 +1373,53 @@ private fun NinjaRun(kit: GameKit, ctl: GameCtl, playing: Boolean, partner: Pair
                     }
                     drawRect(Color(0xFF1E1420), Offset(left - 18 * d * sz, y - pillarH - 14 * d * sz), Size(right - left + 36 * d * sz, 10 * d * sz), alpha = fade)
                     drawRect(red, Offset(left - 10 * d * sz, y - pillarH - 4 * d * sz), Size(right - left + 20 * d * sz, 9 * d * sz), alpha = fade)
-                    val revealed = g.z <= 0.5f
                     for (i in 0 until 3) {
                         val cx = xAt(g.z, i.toFloat())
                         val pw = laneW * 0.9f * sz
-                        val ph = (if (revealed) 64f else 44f) * d * sz
+                        val ph = 44f * d * sz
                         val py = y - pillarH * 0.62f
                         val good = g.done && i == g.right
                         val plate = if (good) Color(0xFFB8F5A8) else if (g.done && i == lane && !g.good) Color(0xFFFFA3A3) else Paper
                         drawRoundRect(Color.Black.copy(alpha = 0.35f), Offset(cx - pw / 2 + 3 * d * sz, py - ph / 2 + 4 * d * sz), Size(pw, ph), CornerRadius(8 * d * sz), alpha = fade)
                         drawRoundRect(plate, Offset(cx - pw / 2, py - ph / 2), Size(pw, ph), CornerRadius(8 * d * sz), alpha = fade)
                         drawRoundRect(Color(0xFF7A4E1C), Offset(cx - pw / 2, py - ph / 2), Size(pw, ph), CornerRadius(8 * d * sz), style = Stroke(2 * d * sz), alpha = fade)
-                        val lay = if (revealed) g.full[i] else g.initials[i]
-                        scale(sz, sz, Offset(cx, py)) { textAt(lay, Offset(cx, py), fade) }
+                        scale(sz, sz, Offset(cx, py)) { textAt(g.initials[i], Offset(cx, py), fade) }
                     }
                 })
             }
             list.sortByDescending { it.z }
             list.forEach { it.f(this) }
+            // Lane signs for the next gate, big enough to read: first letters, then the words up close.
+            gates.firstOrNull { !it.done || now() - it.hitAt < 700 }?.let { g ->
+                val revealed = g.z <= 0.5f
+                val appear = ((1f - g.z) / 0.15f).coerceIn(0f, 1f)
+                val fade = if (g.done) (1f - (now() - g.hitAt) / 700f).coerceIn(0f, 1f) else appear
+                val sy = h * 0.34f
+                for (i in 0 until 3) {
+                    val lay = if (revealed) g.full[i] else g.initials[i]
+                    val cx = xAt(meZ, i.toFloat())
+                    val pw = laneW * 0.92f
+                    val ph = max(lay.size.height + 16f * d, 44f * d)
+                    val mineNow = lane == i && !g.done
+                    val plate = when {
+                        g.done && i == g.right -> Color(0xFFB8F5A8)
+                        g.done && i == lane && !g.good -> Color(0xFFFFA3A3)
+                        else -> Paper
+                    }
+                    drawLine(Color(0xFF2A1A12), Offset(cx - pw * 0.3f, sy - ph / 2 - 14 * d), Offset(cx - pw * 0.3f, sy - ph / 2), 2 * d, alpha = fade)
+                    drawLine(Color(0xFF2A1A12), Offset(cx + pw * 0.3f, sy - ph / 2 - 14 * d), Offset(cx + pw * 0.3f, sy - ph / 2), 2 * d, alpha = fade)
+                    drawRoundRect(Color.Black.copy(alpha = 0.35f), Offset(cx - pw / 2 + 3 * d, sy - ph / 2 + 4 * d), Size(pw, ph), CornerRadius(10 * d), alpha = fade)
+                    drawRoundRect(plate, Offset(cx - pw / 2, sy - ph / 2), Size(pw, ph), CornerRadius(10 * d), alpha = fade)
+                    drawRoundRect(
+                        if (mineNow) Gold else Color(0xFF7A4E1C), Offset(cx - pw / 2, sy - ph / 2), Size(pw, ph), CornerRadius(10 * d),
+                        style = Stroke((if (mineNow) 4f else 2f) * d), alpha = fade,
+                    )
+                    textAt(lay, Offset(cx, sy), fade)
+                }
+                if (!revealed && !g.done) {
+                    textAt(label(tm, "Recall it, pick your lane early for ×3!", w * 0.9f, 12f, Gold, 1), Offset(w / 2, sy + 44 * d), fade)
+                }
+            }
             // Your shadow on the path.
             val me = Offset(xAt(meZ, laneX), yAt(meZ))
             drawOval(Color.Black.copy(alpha = 0.3f), Offset(me.x - laneW * 0.25f, me.y - 10 * d), Size(laneW * 0.5f, 14 * d))
