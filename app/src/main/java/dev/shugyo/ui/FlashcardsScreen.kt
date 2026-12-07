@@ -475,7 +475,7 @@ private fun FlipCard(deck: Deck, cardId: String, tag: String, flipped: Boolean, 
                 term != null && !showBack && !definitionFirst -> {
                     Text("TERM", style = Label)
                     Spacer(Modifier.height(12.dp))
-                    Text(term.term, color = Paper, fontFamily = Mincho, fontWeight = FontWeight.Bold, fontSize = 30.sp, textAlign = TextAlign.Center, lineHeight = 38.sp)
+                    Text(term.term, color = termColor(term.term), fontFamily = Mincho, fontWeight = FontWeight.Bold, fontSize = 30.sp, textAlign = TextAlign.Center, lineHeight = 38.sp)
                 }
                 term != null && !showBack -> {
                     Text("WHAT TERM IS THIS?", style = Label)

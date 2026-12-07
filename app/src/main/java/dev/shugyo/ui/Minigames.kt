@@ -488,7 +488,7 @@ private fun TermSlash(kit: GameKit, ctl: GameCtl, playing: Boolean) {
             val x = w * (0.15f + Random.nextFloat() * 0.7f)
             val vy = -h * (1.15f + Random.nextFloat() * 0.25f)
             val vx = (w / 2 - x) * (0.25f + Random.nextFloat() * 0.4f)
-            flyers.add(Flyer(x, h + r, vx, vy, r, ans, label(tm, ans, r * 1.7f, 12f)))
+            flyers.add(Flyer(x, h + r, vx, vy, r, ans, label(tm, ans, r * 1.7f, 12f, termColor(ans, light = true))))
         }
         val tick = frames(playing) { dt ->
             spawnIn -= dt
@@ -561,7 +561,7 @@ private fun TermSlash(kit: GameKit, ctl: GameCtl, playing: Boolean) {
                     drawCircle(col, f.r * (1 - k * 0.5f), Offset(c.x - f.r * k, c.y + f.r * k * 0.5f), alpha = 1 - k)
                     drawCircle(col, f.r * (1 - k * 0.5f), Offset(c.x + f.r * k, c.y + f.r * k * 0.3f), alpha = 1 - k)
                 } else {
-                    orb(c, f.r, Color(0xFF6C4BD8))
+                    orb(c, f.r, termColor(f.answer))
                     textAt(f.text, c)
                 }
             }
@@ -618,7 +618,7 @@ private fun OrbRain(kit: GameKit, ctl: GameCtl, playing: Boolean, partner: Pair<
                     val ans = if (bomb) "" else if (right) c.answer else kit.decoys(c, 1).firstOrNull() ?: c.answer
                     if (ans == c.answer) sinceRight = 0f
                     val px = pillW / 2 + Random.nextFloat() * (w - pillW)
-                    drops.add(Drop(px, -40f, h / 3.6f * speedUp * (0.85f + Random.nextFloat() * 0.3f), ans, if (bomb) null else label(tm, ans, pillW - 16f, 13f, Ink, 2), bomb))
+                    drops.add(Drop(px, -40f, h / 3.6f * speedUp * (0.85f + Random.nextFloat() * 0.3f), ans, if (bomb) null else label(tm, ans, pillW - 16f, 13f, termColor(ans, light = true), 2), bomb))
                 }
                 spawnIn = 0.75f + Random.nextFloat() * 0.35f
             }
@@ -674,7 +674,7 @@ private fun OrbRain(kit: GameKit, ctl: GameCtl, playing: Boolean, partner: Pair<
                     val pw = max(t.size.width + 20f, 60f)
                     val ph = t.size.height + 14f
                     drawRoundRect(Paper, Offset(dr.x - pw / 2, dr.y - ph / 2), Size(pw, ph), CornerRadius(ph / 2), alpha = a)
-                    drawRoundRect(Color(0xFF6C4BD8), Offset(dr.x - pw / 2, dr.y - ph / 2), Size(pw, ph), CornerRadius(ph / 2), alpha = a, style = Stroke(3f))
+                    drawRoundRect(termColor(dr.answer), Offset(dr.x - pw / 2, dr.y - ph / 2), Size(pw, ph), CornerRadius(ph / 2), alpha = a, style = Stroke(3f * density))
                     if (a > 0.5f) textAt(t, Offset(dr.x, dr.y))
                 }
             }
@@ -838,7 +838,7 @@ private fun HotPotato(kit: GameKit, ctl: GameCtl, playing: Boolean, partner: Pai
                         }
                         .padding(14.dp),
                 ) {
-                    Text(st.first.answer, color = Ink, fontWeight = FontWeight.Black, fontSize = 20.sp, lineHeight = 24.sp)
+                    Text(st.first.answer, color = termColor(st.first.answer, light = true), fontWeight = FontWeight.Black, fontSize = 20.sp, lineHeight = 24.sp)
                     Text("means…", color = Ink.copy(alpha = 0.55f), fontSize = 12.sp)
                     Text(st.first.clue, color = Ink, fontSize = 14.sp, lineHeight = 19.sp, maxLines = 4)
                     Text("← false · swipe · true →", color = Ink.copy(alpha = 0.45f), fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
@@ -893,7 +893,7 @@ private fun TailChase(kit: GameKit, ctl: GameCtl, playing: Boolean, color: Color
                     if (snake.any { it.first == x && it.second == y }) continue
                     if (abs(x - head.first) + abs(y - head.second) < 4) continue
                     if (tokens.any { abs(it.cx - x) < 3 && abs(it.cy - y) < 2 }) continue
-                    tokens.add(Token(x, y, a, label(tm, a, cell * 3.2f, 10f, Color.White, 2)))
+                    tokens.add(Token(x, y, a, label(tm, a, cell * 3.2f, 10f, termColor(a), 2)))
                     break
                 }
             }
@@ -960,7 +960,7 @@ private fun TailChase(kit: GameKit, ctl: GameCtl, playing: Boolean, color: Color
             for (i in 0..cols) drawLine(Color.White.copy(alpha = 0.04f), Offset(i * cell, oy), Offset(i * cell, oy + rows * cell))
             for (t in tokens) {
                 val c = Offset((t.cx + 0.5f) * cell, oy + (t.cy + 0.5f) * cell)
-                orb(c, cell * 0.38f, Color(0xFF6C4BD8))
+                orb(c, cell * 0.38f, termColor(t.answer))
                 val tw = t.text.size.width + 12f
                 val th = t.text.size.height + 6f
                 val ty = c.y + cell * 0.45f + th / 2
@@ -1022,7 +1022,7 @@ private fun SumoRoll(kit: GameKit, ctl: GameCtl, playing: Boolean, partner: Pair
             val rot = Random.nextFloat() * 6.283f
             answers.forEachIndexed { i, a ->
                 val ang = rot + i * 2.094f
-                pads.add(Pad(cx + cos(ang) * ring * 0.58f, cy + sin(ang) * ring * 0.58f, a, label(tm, a, ring * 0.62f, 11f, Color.White, 2)))
+                pads.add(Pad(cx + cos(ang) * ring * 0.58f, cy + sin(ang) * ring * 0.58f, a, label(tm, a, ring * 0.62f, 11f, termColor(a), 2)))
             }
         }
         if (pads.isEmpty()) place()

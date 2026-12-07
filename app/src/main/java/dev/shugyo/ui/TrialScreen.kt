@@ -387,7 +387,7 @@ private fun RecallCard(r: Trials.Recall, all: List<Term>, style: Int, timer: Int
             Trials.Format.PICK_MEANING -> {
                 Text("What does this key term mean?", color = Faint, fontSize = 13.sp)
                 Spacer(Modifier.height(6.dp))
-                Text(t.term, color = Paper, fontWeight = FontWeight.Bold, fontSize = 22.sp)
+                Text(t.term, color = termColor(t.term), fontWeight = FontWeight.Bold, fontSize = 22.sp)
             }
             Trials.Format.TRUE_FALSE -> {
                 Text("True or false?", color = Faint, fontSize = 13.sp)
@@ -549,7 +549,7 @@ private fun TrialDone(
                 ) {
                     when (it) {
                         is TrialItem.Recall -> Column {
-                            Text(it.r.term.term, color = Paper, fontWeight = FontWeight.SemiBold)
+                            Text(it.r.term.term, color = termColor(it.r.term.term), fontWeight = FontWeight.SemiBold)
                             Text(it.r.term.definition, color = Faint, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                         }
                         is TrialItem.Ask -> Column {

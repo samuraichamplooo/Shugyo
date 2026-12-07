@@ -8,6 +8,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -280,8 +281,32 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
     Text(text.uppercase(), style = Label, modifier = modifier.padding(top = 18.dp, bottom = 8.dp))
 }
 
-/** Text where **this** comes out bold. */
-fun rich(text: String, boldColor: Color = Paper): AnnotatedString = buildAnnotatedString {
+/** Bright colors for key terms on dark screens: each term always gets the same one. */
+private val TermBright = listOf(
+    Color(0xFFFFD166), Color(0xFF7FE0FF), Color(0xFFFF9EC7), Color(0xFFA6F28B),
+    Color(0xFFFFA65C), Color(0xFFC9A7FF), Color(0xFF6FF0C8), Color(0xFFFF8A8A),
+)
+
+/** The same colors, deep enough to read on a light card. */
+private val TermDeep = listOf(
+    Color(0xFF8A5A00), Color(0xFF006A87), Color(0xFFAD2A62), Color(0xFF2F6E12),
+    Color(0xFFA84300), Color(0xFF5631A8), Color(0xFF00705C), Color(0xFFB0222A),
+)
+
+/** A key term's color (a deep one when the lettering sits on something light). */
+fun termColor(term: String, light: Boolean = false): Color {
+    val i = (term.trim().lowercase().hashCode() and 0x7fffffff) % TermBright.size
+    return if (light) TermDeep[i] else TermBright[i]
+}
+
+/** Whether lettering in [text] color means the background is light (dark lettering on a light card). */
+fun onLight(text: Color) = text.luminance() < 0.4f
+
+/**
+ * Text where **this** comes out bold. Key terms get their own bright color ([boldColor] to force one);
+ * [light]: the text sits on a light background, so the colors go deep.
+ */
+fun rich(text: String, boldColor: Color? = null, light: Boolean = false): AnnotatedString = buildAnnotatedString {
     var i = 0
     while (i < text.length) {
         val start = text.indexOf("**", i)
@@ -295,8 +320,9 @@ fun rich(text: String, boldColor: Color = Paper): AnnotatedString = buildAnnotat
             break
         }
         append(text.substring(i, start))
-        pushStyle(SpanStyle(fontWeight = FontWeight.Bold, color = boldColor))
-        append(text.substring(start + 2, end))
+        val term = text.substring(start + 2, end)
+        pushStyle(SpanStyle(fontWeight = FontWeight.Bold, color = boldColor ?: termColor(term, light)))
+        append(term)
         pop()
         i = end + 2
     }
@@ -304,7 +330,7 @@ fun rich(text: String, boldColor: Color = Paper): AnnotatedString = buildAnnotat
 
 @Composable
 fun RichText(text: String, modifier: Modifier = Modifier, color: Color = Soft, style: TextStyle = MaterialTheme.typography.bodyLarge) {
-    Text(rich(text), modifier = modifier, color = color, style = style)
+    Text(rich(text, light = onLight(color)), modifier = modifier, color = color, style = style)
 }
 
 // ---------------------------------------------------------------- pictures

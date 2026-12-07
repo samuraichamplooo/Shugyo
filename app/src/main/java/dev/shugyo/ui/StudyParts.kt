@@ -243,7 +243,7 @@ fun TermCard(deckId: String, t: Term, startOpen: Boolean = false) {
     InkCard(Modifier.fillMaxWidth().animateContentSize(), onClick = { open = !open }) {
         Row(verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
-                Text(t.term, color = Paper, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                Text(t.term, color = termColor(t.term), fontWeight = FontWeight.Bold, fontSize = 17.sp)
                 if (t.simple.isNotBlank()) {
                     Spacer(Modifier.height(4.dp))
                     RichText(t.simple, style = MaterialTheme.typography.bodyMedium)

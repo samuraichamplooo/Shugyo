@@ -452,7 +452,7 @@ private fun StepCard(deck: Deck, sensei: Species, beat: Beat, i: Int, of: Int, o
         }
         openTerm?.let { t ->
             InkCard(Modifier.fillMaxWidth(), color = CardHigh) {
-                Text(t.term, color = Paper, fontWeight = FontWeight.Bold)
+                Text(t.term, color = termColor(t.term), fontWeight = FontWeight.Bold)
                 if (t.definition.isNotBlank()) Detail("📖 Book definition", t.definition, Soft)
                 if (t.simple.isNotBlank()) Detail("🗣 In plain words", t.simple, LearnColor)
                 if (t.mnemonic.isNotBlank()) Detail("🧠 Memory trick", t.mnemonic, Gold)

@@ -130,7 +130,7 @@ fun CodexScreen(deckId: String) {
                         )
                     } else {
                         Column(Modifier.fillMaxWidth()) {
-                            Text(t.term, color = Gold, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                            Text(t.term, color = termColor(t.term), fontWeight = FontWeight.Bold, fontSize = 17.sp)
                             if (t.definition.isNotBlank()) Detail("📖 Book definition", t.definition, Soft)
                             if (t.simple.isNotBlank()) Detail("🗣 In plain words", t.simple, LearnColor)
                             if (t.mnemonic.isNotBlank()) Detail("🧠 Memory trick", t.mnemonic, Gold)
