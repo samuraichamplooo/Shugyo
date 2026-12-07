@@ -165,6 +165,72 @@ object Exam {
         return out.shuffled(rnd)
     }
 
+    /** Questions about side details rather than the concept: figures, captions, the book, names and dates. */
+    private val fluff = Regex(
+        "\\b(figure|fig\\.|table|photo|caption|chapter|box|page|textbook|the author|according to the (text|book|chapter)|" +
+            "discovered|named after|who first|first described|in what year|century)\\b",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /**
+     * Focused mode: just the key concepts, one question each. Every key term of every objective (in the
+     * picked sections) gets its single best question, and every learning outcome gets one on the outcome
+     * itself. No true/false, no trivia, no second questions on the same thing. Understanding and scenario
+     * questions beat plain recall; with [weakFirst], ones you've missed or never seen win. Kept in book
+     * order, shuffled within each section.
+     */
+    fun focused(decks: List<Deck>, only: Set<String>, weakFirst: Boolean, rnd: Random = Random): List<ExamItem> {
+        val out = ArrayList<ExamItem>()
+        for (d in decks) {
+            val p = Store.progress(d.id)
+            val used = HashSet<String>()
+            fun score(q: Question): Int {
+                var s = when (q.level) {
+                    2 -> 30
+                    3 -> 25
+                    else -> 15
+                }
+                if (q.type == QType.SATA) s += 3
+                if (weakFirst) {
+                    val r = p.qRight[q.id] ?: 0
+                    val w = p.qWrong[q.id] ?: 0
+                    s += when {
+                        w > r -> 40
+                        r + w == 0 -> 20
+                        else -> 0
+                    }
+                }
+                return s + rnd.nextInt(6)
+            }
+            fun best(qs: List<Question>): Question? {
+                val clean = qs.filter { it.id !in used && !fluff.containsMatchIn(it.prompt) }
+                val pool = clean.filter { it.type != QType.TF }.ifEmpty { clean }
+                return pool.maxByOrNull { score(it) }
+            }
+            for ((_, objectives) in objectivesFor(d, only).groupBy { it.section }) {
+                val section = ArrayList<ExamItem>()
+                for (o in objectives) {
+                    val mine = d.questionsFor(o)
+                    val keyTerms = d.termsFor(o)
+                    val keyIds = keyTerms.map { it.id }.toSet()
+                    // The learning outcome itself (not one of its key terms; those come next).
+                    best(mine.filter { it.term.isBlank() || it.term !in keyIds })?.let {
+                        used.add(it.id)
+                        section.add(ExamItem(d.id, it.shuffledChoices(rnd)))
+                    }
+                    // Each key term, once.
+                    for (t in keyTerms) {
+                        val q = best(d.questions.filter { it.term == t.id }) ?: continue
+                        used.add(q.id)
+                        section.add(ExamItem(d.id, q.shuffledChoices(rnd)))
+                    }
+                }
+                out.addAll(section.shuffled(rnd))
+            }
+        }
+        return out
+    }
+
     /** A few "explain it in your own words" questions, from different objectives. */
     fun written(decks: List<Deck>, count: Int, rnd: Random = Random, only: Set<String> = emptySet()): List<WrittenItem> =
         decks.flatMap { d -> objectivesFor(d, only).filter { it.lesson.isNotEmpty() }.map { d to it } }

@@ -127,6 +127,9 @@ fun ExamSetupScreen(deckId: String) {
     var selected by remember { mutableStateOf(setOf(deck.id)) }
     /** Book sections picked (keys from Exam.sectionKey); none for a set means all of its sections. */
     var sections by remember { mutableStateOf(setOf<String>()) }
+    /** Focused: one question per key concept, nothing else. */
+    var focused by remember { mutableStateOf(false) }
+    var preview by remember { mutableStateOf(false) }
     var count by remember { mutableIntStateOf(50) }
     var pace by remember { mutableIntStateOf(1) }       // 0 untimed, 1 one minute each, 2 forty-five seconds each
     var weakFirst by remember { mutableStateOf(false) }
@@ -135,7 +138,8 @@ fun ExamSetupScreen(deckId: String) {
     var battle by remember { mutableStateOf(dev.shugyo.data.Prefs.current.examBattle) }
     val chosen = decks.filter { it.id in selected }
     val only = sections.filter { key -> chosen.any { key.startsWith(it.id + "|") } }.toSet()
-    val pool = chosen.sumOf { d ->
+    val focusCount = remember(chosen.map { it.id }, only, focused) { if (focused) Exam.focused(chosen, only, false).size else 0 }
+    val pool = if (focused) focusCount else chosen.sumOf { d ->
         val qs = if (only.none { it.startsWith(d.id + "|") }) d.questions
         else Exam.objectivesFor(d, only).flatMap { d.questionsFor(it) }.distinctBy { it.id }
         qs.count { trueFalse || it.type != dev.shugyo.data.QType.TF }
@@ -241,6 +245,53 @@ fun ExamSetupScreen(deckId: String) {
                 }
             }
 
+            item { SectionLabel("What's on it") }
+            item {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("📚 Full exam", !focused) { focused = false }
+                    Chip("🎯 Focused: key concepts only", focused) { focused = true }
+                }
+            }
+            item {
+                Text(
+                    if (focused) {
+                        "One question per key concept: each key term and each learning outcome of the sections above, once. " +
+                            "No trivia, no true/false, no repeats. Understanding and scenario questions come first."
+                    } else {
+                        "Questions spread evenly over every learning outcome, at the length you pick."
+                    },
+                    color = Faint, fontSize = 13.sp,
+                )
+            }
+            if (focused) {
+                item {
+                    GhostButton(if (preview) "Hide the key concepts" else "👀 Preview the key concepts", { preview = !preview }, Modifier.fillMaxWidth(), color = ExamColor)
+                }
+                if (preview) {
+                    for (d in chosen) {
+                        for ((sec, objectives) in Exam.objectivesFor(d, only).groupBy { it.section }) {
+                            item(key = "kc:${d.id}:$sec") {
+                                InkCard(Modifier.fillMaxWidth()) {
+                                    Text(sec.ifBlank { d.title }, color = ExamColor, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    Spacer(Modifier.height(4.dp))
+                                    for (o in objectives) {
+                                        Text("• " + o.simple.ifBlank { o.text }, color = Paper, fontSize = 13.sp, lineHeight = 17.sp)
+                                        for (t in d.termsFor(o)) {
+                                            Text(
+                                                rich("**${t.term}**: " + t.simple.ifBlank { t.definition }),
+                                                color = Soft, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(start = 12.dp, top = 2.dp),
+                                            )
+                                        }
+                                        Spacer(Modifier.height(4.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             item { SectionLabel("Style") }
             item {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -265,11 +316,13 @@ fun ExamSetupScreen(deckId: String) {
                 )
             }
             if (battle) item { PressureToggle() }
-            item { SectionLabel("Length") }
-            item {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(25, 50, 75, 100).forEach { n -> if (n < pool) Chip("$n", count == n) { count = n } }
-                    Chip("All $pool", count == 0 || count >= pool) { count = 0 }
+            if (!focused) {
+                item { SectionLabel("Length") }
+                item {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(25, 50, 75, 100).forEach { n -> if (n < pool) Chip("$n", count == n) { count = n } }
+                        Chip("All $pool", count == 0 || count >= pool) { count = 0 }
+                    }
                 }
             }
             item { SectionLabel("Time") }
@@ -282,12 +335,14 @@ fun ExamSetupScreen(deckId: String) {
             }
             item { Spacer(Modifier.height(4.dp)) }
             item { Toggle("Weak spots first", "Questions you've missed or never seen come first.", weakFirst) { weakFirst = it } }
-            item {
-                Toggle(
-                    "Include true/false",
-                    "Off: only multiple choice and select-all, like your real tests.",
-                    trueFalse,
-                ) { trueFalse = it }
+            if (!focused) {
+                item {
+                    Toggle(
+                        "Include true/false",
+                        "Off: only multiple choice and select-all, like your real tests.",
+                        trueFalse,
+                    ) { trueFalse = it }
+                }
             }
             item {
                 Toggle(
@@ -298,11 +353,11 @@ fun ExamSetupScreen(deckId: String) {
             }
             item {
                 Spacer(Modifier.height(6.dp))
-                val n = if (count <= 0) pool else minOf(count, pool)
+                val n = if (focused || count <= 0) pool else minOf(count, pool)
                 BigButton(
-                    if (battle) "⚔️ Challenge ${boss.name} ($n questions)" else "📝 Start the exam ($n questions)",
+                    if (battle) "⚔️ Challenge ${boss.name} ($n questions)" else if (focused) "🎯 Start: $n key concepts" else "📝 Start the exam ($n questions)",
                     {
-                        val items = Exam.pick(chosen, count, weakFirst, trueFalse, only = only)
+                        val items = if (focused) Exam.focused(chosen, only, weakFirst) else Exam.pick(chosen, count, weakFirst, trueFalse, only = only)
                         val wr = if (written) Exam.written(chosen, 3, only = only) else emptyList()
                         val secNames = only.map { it.substringAfter('|') }.map { s -> s.substringBefore(' ').takeIf { n -> n.any(Char::isDigit) } ?: s.take(20) }
                         val secs = when (pace) {
@@ -310,13 +365,13 @@ fun ExamSetupScreen(deckId: String) {
                             2 -> items.size * 45
                             else -> 0
                         }
-                        val setName = if (chosen.size == 1) chosen[0].title else "${chosen.size} sets"
+                        val setName = (if (focused) "🎯 " else "") + (if (chosen.size == 1) chosen[0].title else "${chosen.size} sets")
                         Exam.current = ExamSession(
                             chosen.map { it.id },
                             if (secNames.isEmpty()) setName else "$setName · " + (if (secNames.size == 1) "Section " else "Sections ") + secNames.sorted().joinToString(", "),
                             items, wr, if (secs > 0) secs + wr.size * 180 else 0,
                             battle = battle,
-                            partial = only.isNotEmpty(),
+                            partial = only.isNotEmpty() || focused,
                         )
                         Nav.go(Route.Exam)
                     },
