@@ -61,6 +61,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.shugyo.ai.Coach
 import dev.shugyo.data.Beat
+import dev.shugyo.data.TableBlock
+import dev.shugyo.build.Prompts
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.rememberCoroutineScope
 import dev.shugyo.data.Cloze
 import dev.shugyo.data.Prefs
 import dev.shugyo.data.Deck
@@ -98,15 +102,18 @@ fun LessonPlayer(deckId: String, index: Int) {
     val o = deck.objectives.getOrNull(index) ?: return
     val p = Store.progress(deck.id)
     val beats = remember(deck, o) {
-        o.lesson.ifEmpty {
-            // Sets built before lessons existed: teach from the notes they have.
-            listOfNotNull(
-                o.explain.takeIf { it.isNotBlank() }?.let { Beat("Let's break it down", it, o.terms) },
-            ) + deck.termsFor(o).take(6).map { t ->
-                Beat(t.term, listOf(t.simple, t.example.takeIf { it.isNotBlank() }?.let { "For example: $it" })
-                    .filterNotNull().joinToString(" ").ifBlank { t.definition }, listOf(t.id))
-            }
-        }
+        withVisuals(
+            deck, o,
+            o.lesson.ifEmpty {
+                // Sets built before lessons existed: teach from the notes they have.
+                listOfNotNull(
+                    o.explain.takeIf { it.isNotBlank() }?.let { Beat("Let's break it down", it, o.terms) },
+                ) + deck.termsFor(o).take(6).map { t ->
+                    Beat(t.term, listOf(t.simple, t.example.takeIf { it.isNotBlank() }?.let { "For example: $it" })
+                        .filterNotNull().joinToString(" ").ifBlank { t.definition }, listOf(t.id))
+                }
+            },
+        )
     }
     val terms = remember(deck, o) { deck.termsFor(o) }
     val sensei = remember(deck.id, o.id) { Creatures.sensei(deck, o) }
@@ -193,7 +200,7 @@ fun LessonPlayer(deckId: String, index: Int) {
             visible = current is Page.Check,
             enter = expandVertically() + fadeIn(),
             exit = shrinkVertically() + fadeOut(),
-        ) { BattleStage(bout, Modifier.padding(top = 6.dp), height = 204.dp) }
+        ) { BattleStage(bout, Modifier.padding(top = 6.dp)) }
         // Decode the lesson's pictures up front, so a page never jumps when its picture arrives.
         LaunchedEffect(o.id) {
             preloadImages(beats.mapNotNull { b -> deck.figure(b.figure)?.let { Store.figureFile(deck.id, it) } })
@@ -346,7 +353,7 @@ fun LessonPlayer(deckId: String, index: Int) {
                 ExplainPanel(
                     "${deck.id}:${o.id}:${beat.title}",
                     beat.title,
-                    "Objective: ${o.text}\n\n${beat.text}\n\n" + Coach.objectiveContext(deck, o),
+                    "Objective: ${o.text}\n\n${beat.text}\n\n" + visualContext(deck, beat) + Coach.objectiveContext(deck, o),
                 )
             }
         }
@@ -420,6 +427,17 @@ private fun StepCard(deck: Deck, sensei: Species, beat: Beat, i: Int, of: Int, o
     }
     Text(beat.title, color = Paper, fontFamily = Mincho, fontWeight = FontWeight.Bold, fontSize = 24.sp, lineHeight = 31.sp)
     RichText(beat.text, color = Paper, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 19.sp, lineHeight = 29.sp))
+    deck.table(beat.table)?.let { t ->
+        TableView(t)
+        if (t.explain.isNotBlank() && t.explain != beat.text) Detail("🔍 How to read it", t.explain, LearnColor)
+        else if (t.explain.isBlank()) SimplyExplained("tb:${deck.id}:${t.id}", "🔍 Explain this table simply") {
+            Coach.explain(
+                "tb:${deck.id}:${t.id}", t.title.ifBlank { "this table" }, tableText(t) +
+                    "\nExplain how to read this table (what a row and a column stand for), the pattern to notice, and the one thing to remember.",
+                Prompts.Style.SIMPLER,
+            )
+        }
+    }
     val fig = deck.figure(beat.figure)
     if (fig != null) {
         val file = Store.figureFile(deck.id, fig)
@@ -434,6 +452,15 @@ private fun StepCard(deck: Deck, sensei: Species, beat: Beat, i: Int, of: Int, o
             contentScale = ContentScale.Fit,
         )
         if (fig.caption.isNotBlank()) Text(fig.caption, color = Faint, fontSize = 13.sp)
+        if (fig.explain.isNotBlank() && fig.explain != beat.text) Detail("🔍 How to read it", fig.explain, LearnColor)
+        if (fig.labels.isNotEmpty()) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                fig.labels.forEach { Pill(it, NotesColor) }
+            }
+        }
+        if (fig.explain.isBlank()) SimplyExplained("fig:${deck.id}:${fig.file}", "🔍 Explain this diagram simply") {
+            Coach.figure(deck.id, fig.file, fig.caption)
+        }
         if (zoom) ZoomImage(file) { zoom = false }
     }
     val terms = beat.terms.mapNotNull { deck.term(it) }
@@ -812,4 +839,102 @@ private fun ExplainIt(deck: dev.shugyo.data.Deck, o: dev.shugyo.data.Objective, 
         },
         Modifier.fillMaxWidth(), color = LearnColor, textColor = Ink, enabled = !busy && text.trim().length >= 15,
     )
+}
+
+// ---------------------------------------------------------------- tables and diagrams in the lesson
+
+/** A table as plain text, for the AI coach. */
+private fun tableText(t: TableBlock): String = buildString {
+    append("Table: ").append(t.title).append('\n')
+    if (t.headers.isNotEmpty()) append(t.headers.joinToString(" | ")).append('\n')
+    t.rows.take(20).forEach { append(it.joinToString(" | ")).append('\n') }
+    if (t.takeaway.isNotBlank()) append("Takeaway: ").append(t.takeaway).append('\n')
+}
+
+/** What a step shows (its table or diagram), for the coach's "explain it another way". */
+private fun visualContext(deck: Deck, beat: Beat): String = buildString {
+    deck.table(beat.table)?.let { append(tableText(it)).append('\n') }
+    deck.figure(beat.figure)?.let { f ->
+        append("Diagram: ").append(f.caption)
+        if (f.explain.isNotBlank()) append(" — ").append(f.explain)
+        if (f.labels.isNotEmpty()) append(" Labels: ").append(f.labels.joinToString(", "))
+        append("\n\n")
+    }
+}
+
+/**
+ * Every table and diagram of the objective is in the lesson: one the lesson's steps don't already show gets
+ * a step of its own, placed after the step it's most about (or just before the wrap-up).
+ */
+private fun withVisuals(deck: Deck, o: Objective, base: List<Beat>): List<Beat> {
+    val tables = deck.tablesFor(o).filter { t -> base.none { it.table == t.id } }
+    val figures = deck.figuresFor(o).filter { f -> base.none { it.figure == f.id } }
+    if (tables.isEmpty() && figures.isEmpty()) return base
+    val out = base.toMutableList()
+    fun words(s: String) = s.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length > 3 }.toSet()
+    fun place(b: Beat, about: String) {
+        val w = words(about)
+        val best = out.indices.maxByOrNull { i -> words(out[i].title + " " + out[i].text).count { it in w } }
+        val score = best?.let { i -> words(out[i].title + " " + out[i].text).count { it in w } } ?: 0
+        val at = if (best != null && score >= 2) best + 1 else (out.size - 1).coerceAtLeast(0)
+        out.add(at.coerceIn(0, out.size), b)
+    }
+    val termNames = deck.termsFor(o).ifEmpty { deck.terms }
+    for (t in tables) {
+        val text = t.explain.ifBlank {
+            buildString {
+                if (t.headers.size >= 2) {
+                    append("This table lines up **").append(t.headers.first().ifBlank { "each item" }).append("** against ")
+                    append(t.headers.drop(1).filter { it.isNotBlank() }.joinToString(", ") { "**$it**" }).append(". ")
+                    append("Read across a row to see everything about one ").append(t.headers.first().lowercase().ifBlank { "item" })
+                    append(", or down a column to compare them. ")
+                } else {
+                    append("Read it row by row and look for what changes from one row to the next. ")
+                }
+                if (t.takeaway.isNotBlank()) append("The big idea: ").append(t.takeaway)
+            }
+        }
+        val all = (t.title + " " + t.headers.joinToString(" ") + " " + t.rows.flatten().joinToString(" ")).lowercase()
+        val used = termNames.filter { it.term.length > 2 && it.term.lowercase() in all }.take(6).map { it.id }
+        place(Beat("📊 " + t.title.ifBlank { "Reading the table" }, text, used, table = t.id), t.title + " " + t.headers.joinToString(" ") + " " + t.takeaway)
+    }
+    for (f in figures) {
+        val text = f.explain.ifBlank {
+            "Take a good look at this diagram" + (if (f.caption.isNotBlank()) ": **${f.caption.trim().trimEnd('.')}**." else ".") +
+                " Tap it to zoom in, and find each labeled part as you read."
+        }
+        val all = (f.caption + " " + f.explain + " " + f.labels.joinToString(" ")).lowercase()
+        val used = termNames.filter { it.term.length > 2 && it.term.lowercase() in all }.take(6).map { it.id }
+        val title = f.caption.trim().substringBefore(". ").let { c -> if (c.isNotBlank() && c.length <= 60) c else "Reading the diagram" }
+        place(Beat("🖼 $title", text, used, figure = f.id), f.caption + " " + f.explain + " " + f.labels.joinToString(" "))
+    }
+    return out
+}
+
+/** A button that asks the coach to explain a table or diagram simply, then shows the answer in place. */
+@Composable
+private fun SimplyExplained(key: String, label: String, ask: suspend () -> String) {
+    val scope = rememberCoroutineScope()
+    var text by remember(key) { mutableStateOf(Coach.cached(key).orEmpty()) }
+    var loading by remember(key) { mutableStateOf(false) }
+    var error by remember(key) { mutableStateOf("") }
+    when {
+        text.isNotBlank() -> InkCard(Modifier.fillMaxWidth(), color = CardHigh) { RichText(text, style = MaterialTheme.typography.bodyMedium) }
+        loading -> CircularProgressIndicator(Modifier.size(22.dp), color = LearnColor, strokeWidth = 2.dp)
+        else -> GhostButton(label, {
+            loading = true
+            error = ""
+            scope.launch {
+                try {
+                    text = ask()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    error = e.message ?: "Couldn't explain it right now."
+                }
+                loading = false
+            }
+        }, Modifier.fillMaxWidth(), color = LearnColor)
+    }
+    if (error.isNotBlank()) Text(error, color = Bad, fontSize = 13.sp)
 }

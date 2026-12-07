@@ -283,7 +283,7 @@ fun FlashcardsScreen(deckId: String, all: Boolean, starredOnly: Boolean) {
                 )
             }
         }
-        BattleStage(bout, Modifier.padding(top = 6.dp), height = 196.dp)
+        BattleStage(bout, Modifier.padding(top = 6.dp), height = battleHeight(0.32f))
         Box(
             Modifier
                 .weight(1f)

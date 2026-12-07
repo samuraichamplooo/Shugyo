@@ -26,10 +26,20 @@ A.append((ell(45, 85, 6.5, 3.4), "#FFF2D49B"))                        # feet
 A.append((ell(63, 85, 6.5, 3.4), "#FFF2D49B"))
 A.append((ell(54, 60, 24, 25), "#FFFFF1D0"))                          # body
 A.append((ell(54, 71, 13.5, 10.5), "#FFFFF9EC"))                      # belly
-A.append(("M34.8,45Q54,38.5 73.2,45L76.7,52Q54,45.5 31.3,52Z", "#FFE63946"))  # headband
-A.append(("M75.5,46.5Q83,40.5 87.5,42.5Q83,47 77.5,50Z", "#FFE63946"))     # tails
-A.append(("M76.5,49.5Q84,51.5 86.5,58Q81,55.5 76,51.5Z", "#FFC1121F"))
-A.append((ell(76.5, 48.5, 3.4, 3.4), "#FFC1121F"))                    # knot
+# Ninja forehead protector: a navy cloth band with a steel plate engraved with 山 (mountain).
+A.append(("M34.8,45Q54,38.5 73.2,45L76.7,52Q54,45.5 31.3,52Z", "#FF22406F"))  # cloth band
+A.append(("M75.5,46.5Q83,40.5 87.5,42.5Q83,47 77.5,50Z", "#FF22406F"))     # tails
+A.append(("M76.5,49.5Q84,51.5 86.5,58Q81,55.5 76,51.5Z", "#FF16294A"))
+A.append((ell(76.5, 48.5, 3.4, 3.4), "#FF16294A"))                    # knot
+A.append(("M43.2,41.6Q54,38.9 64.8,41.6L64.8,50.9Q54,48.4 43.2,50.9Z", "#FF6E7883"))  # plate rim
+A.append(("M44.2,42.3Q54,39.8 63.8,42.3L63.8,50Q54,47.6 44.2,50Z", "#FFC9D1DA"))      # plate
+A.append(("M44.2,42.3Q54,39.8 63.8,42.3L63.8,43.6Q54,41.2 44.2,43.6Z", "#FFF1F5F9"))  # shine
+for x, y in ((45.6, 43.4), (62.4, 43.4), (45.6, 48.6), (62.4, 48.6)):
+    A.append((ell(x, y, 0.75, 0.75), "#FF8A949E"))                    # rivets
+A.append(("M48.4,47.3L59.6,47.3L59.6,48.4L48.4,48.4Z", "#FF4E5863"))   # 山: base
+A.append(("M48.4,44.1L49.5,44.1L49.5,48.4L48.4,48.4Z", "#FF4E5863"))   # left stroke
+A.append(("M53.45,41.6L54.55,41.6L54.55,48.4L53.45,48.4Z", "#FF4E5863"))  # middle stroke
+A.append(("M58.5,44.1L59.6,44.1L59.6,48.4L58.5,48.4Z", "#FF4E5863"))   # right stroke
 A.append(("M39.5,53.2L49.8,55.4L49.3,57.3L39.1,55Z", "#FF3D2C2E"))     # brows
 A.append(("M68.5,53.2L58.2,55.4L58.7,57.3L68.9,55Z", "#FF3D2C2E"))
 A.append((ell(45, 61.5, 4.3, 5.3), "#FF2B2024"))                      # eyes

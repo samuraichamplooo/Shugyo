@@ -285,13 +285,18 @@ object Builder {
         val tag = "u" + System.currentTimeMillis().toString(36).takeLast(5) + "_"
         val validTerm = deck.terms.map { it.id }.toSet()
         val validFigure = deck.figures.map { it.id }.toSet()
+        val validTable = deck.tables.map { it.id }.toSet()
         val keep: (String) -> String = { it }
         val byObjective = lessons.associateBy { it.str("objective") }
         val objectives = deck.objectives.map { o ->
             val l = byObjective[o.id] ?: return@map o
             if (o.lesson.isNotEmpty()) return@map o
             val steps = beats(l, keep).map { b ->
-                b.copy(terms = b.terms.filter { it in validTerm }, figure = b.figure.takeIf { it in validFigure }.orEmpty())
+                b.copy(
+                    terms = b.terms.filter { it in validTerm },
+                    figure = b.figure.takeIf { it in validFigure }.orEmpty(),
+                    table = b.table.takeIf { it in validTable }.orEmpty(),
+                )
             }
             o.copy(lesson = steps, recap = l.str("recap"))
         }
@@ -558,6 +563,7 @@ object Builder {
         val terms = ArrayList<Term>()
         val tables = ArrayList<TableBlock>()
         val figures = ArrayList<Figure>()
+        val usedSrc = HashSet<String>()
         val questions = ArrayList<Question>()
         val cards = ArrayList<FactCard>()
         val termByName = HashMap<String, String>()
@@ -637,7 +643,7 @@ object Builder {
                 tables.add(
                     TableBlock(
                         id(t.str("id"), "tb", i + 1), t.str("title"), t.strList("headers"), rows,
-                        t.str("takeaway"), ref(t.str("objective")),
+                        t.str("takeaway"), ref(t.str("objective")), t.str("explain"),
                     )
                 )
             }
@@ -663,6 +669,7 @@ object Builder {
                     else -> false
                 }
                 if (!ok) return@forEachIndexed
+                usedSrc.add(src)
                 figures.add(
                     Figure(
                         fid, file.name, f.str("caption").ifBlank { allImages[src]?.caption.orEmpty() },
@@ -673,6 +680,25 @@ object Builder {
             objects(o.optJSONArray("questions")).forEachIndexed { i, q ->
                 clean(q, id("q${i + 1}", "q", i + 1), ::ref)?.let { questions.add(it) }
             }
+        }
+
+        // A safety net: a picture captioned as a book figure or table ("Figure 13.2…", "Table 4.1…") is never
+        // dropped, even if the AI skipped it. It goes with the objective its caption matches best.
+        val usedImages = usedSrc
+        val bookCaption = Regex("^(fig(ure)?\\.?|table|diagram|chart)\\s*\\d", RegexOption.IGNORE_CASE)
+        for (img in allImages.values) {
+            if (img.id.lowercase() in usedImages || !bookCaption.containsMatchIn(img.caption.trim())) continue
+            if (figures.any { it.caption.isNotBlank() && it.caption.take(24).equals(img.caption.trim().take(24), true) }) continue
+            val fid = "${idPrefix}fx_${img.id}"
+            val file = File(dir, "fig_$fid.jpg")
+            val bmp = Images.decodeFile(img.file) ?: continue
+            Images.save(bmp, file)
+            val words = img.caption.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length > 3 }.toSet()
+            val home = objectives.maxByOrNull { o ->
+                (o.text + " " + o.simple + " " + o.explain).lowercase().split(Regex("[^a-z0-9]+")).count { it in words }
+            }
+            figures.add(Figure(fid, file.name, img.caption.trim(), "", emptyList(), home?.id.orEmpty()))
+            usedImages.add(img.id.lowercase())
         }
 
         // Fill in links the AI left out.
@@ -739,7 +765,11 @@ object Builder {
         objects(lesson?.optJSONArray("steps")).mapNotNull { b ->
             val text = b.str("text")
             if (text.isBlank()) null
-            else Beat(b.str("title"), text, b.strList("terms").map { ref(it) }, b.str("figure").let { if (it.isBlank()) "" else ref(it) })
+            else Beat(
+                b.str("title"), text, b.strList("terms").map { ref(it) },
+                b.str("figure").let { if (it.isBlank()) "" else ref(it) },
+                b.str("table").let { if (it.isBlank()) "" else ref(it) },
+            )
         }
 
     /** A new part of a chapter added to a set you already have. Terms it already has aren't repeated. */

@@ -16,7 +16,7 @@ Reply with ONE JSON object only, no markdown, in exactly this shape:
  "sections": [{"title": "", "summary": "2–4 plain sentences", "points": ["key point"]}],
  "objectives": [{"id": "o1", "text": "", "simple": "", "explain": "", "terms": ["t1"]}],
  "terms": [{"id": "t1", "term": "", "definition": "", "simple": "", "mnemonic": "", "example": "", "objective": "o1"}],
- "tables": [{"id": "tb1", "title": "", "headers": [""], "rows": [[""]], "takeaway": "", "objective": "o1"}],
+ "tables": [{"id": "tb1", "title": "", "headers": [""], "rows": [[""]], "takeaway": "", "explain": "", "objective": "o1"}],
  "figures": [{"id": "f1", "src": "img3", "box": [0, 0, 1000, 1000], "caption": "", "explain": "", "labels": [""], "objective": "o1"}]
 }
 
@@ -24,8 +24,8 @@ How to fill it in:
 - Stay true to the book. Facts and definitions come from these pages. The plain-words versions, analogies, mnemonics and examples are yours, and they must be accurate.
 - objectives: copy the book's own learning objectives or outcomes word for word when the pages have them (often a numbered list near the start of a chapter or section, like "21.1a Describe…"). If there are none, write 4–10 from the main headings, each starting with an action verb. "simple" says what the objective is asking, in everyday words. "explain" teaches it in 3–6 short, friendly sentences with an everyday analogy. "terms" lists the ids of the key terms it needs.
 - terms: every bolded or glossary term, plus every other concept, process, structure, cell or molecule type, disease, test or named thing a quiz could ask about. Usually 3–6 per objective: don't stop early, a full chapter often has 60 or more. "definition" is the book's meaning, short and faithful. When the pages end with a GLOSSARY of the book's own pop-up definitions, use those for those terms (word for word when short). "simple" explains it so a 12-year-old would get it. "mnemonic" is a short, catchy memory trick (acronym, rhyme, word link or vivid picture). "example" is an everyday or clinical example. Link each term to its objective.
-- tables: reproduce each table that teaches something, faithfully, with its headers and rows. "takeaway" is the one thing to remember from it.
-- figures: one for every diagram, chart, labeled drawing or teaching photo. Skip logos, icons, decorative photos and author photos. "src" names the image it comes from (imgN or snapN). For a figure inside a page image (snapN), "box" goes tightly around just that figure and its labels as [ymin, xmin, ymax, xmax] on a 0–1000 scale. Leave "box" out for imgN pictures. "explain" says in plain words what it shows and how to read it. "labels" lists its labeled parts, if any.
+- tables: EVERY table in the pages, including tables that are only inside a page image or a picture, reproduced faithfully with its headers and rows. Never skip one. "takeaway" is the one thing to remember from it. "explain" teaches it in 2–4 plain, friendly sentences: what it compares, how to read it (what a row and a column stand for) and the pattern to notice.
+- figures: one for EVERY diagram, chart, graph, flowchart, labeled drawing, table picture or teaching photo, in page images too. Never skip one; when unsure, include it. Skip only logos, icons, decorative photos and author photos. "src" names the image it comes from (imgN or snapN). For a figure inside a page image (snapN), "box" goes tightly around just that figure and its labels as [ymin, xmin, ymax, xmax] on a 0–1000 scale. Leave "box" out for imgN pictures. "explain" says in plain words what it shows and how to read it. "labels" lists its labeled parts, if any.
 - Language: warm, clear and a little fun. Short sentences. No filler.
 - Use ids exactly like o1, t1, tb1, f1 so the links match. Keep the JSON valid and escape quotes inside strings.
 """.trim()
@@ -74,10 +74,10 @@ You are the Sensei of a study dojo, a warm, upbeat tutor for ${Prefs.current.aud
 You get study notes (objectives, key terms, tables and figures with their ids) and the textbook pages.
 
 Reply with ONE JSON object only, no markdown, in exactly this shape:
-{"lessons": [{"objective": "o1", "steps": [{"title": "", "text": "", "terms": ["t1"], "figure": "f1"}], "recap": "", "cards": [{"front": "", "back": ""}]}]}
+{"lessons": [{"objective": "o1", "steps": [{"title": "", "text": "", "terms": ["t1"], "figure": "f1", "table": "tb1"}], "recap": "", "cards": [{"front": "", "back": ""}]}]}
 
 For EACH objective listed under "WRITE FOR":
-- "steps": as many short steps as it takes (usually 5–10) to teach EVERYTHING the pages say for that objective: every fact, definition, example, number, process step, comparison, exception, table and figure. Put them in a sensible order: start from what the reader already knows, build up one idea per step, and end with how it all fits together. Each "text" is 2–5 short sentences in plain words, with one everyday analogy, picture-in-your-head or real-life (clinical when it fits) example somewhere in the lesson. Mark key words with **bold**. "title" is a short, friendly heading. "terms" lists the ids of key terms the step uses; "figure" is the id of a figure that helps with this step, or "".
+- "steps": as many short steps as it takes (usually 5–10) to teach EVERYTHING the pages say for that objective: every fact, definition, example, number, process step, comparison, exception, table and figure. Put them in a sensible order: start from what the reader already knows, build up one idea per step, and end with how it all fits together. Each "text" is 2–5 short sentences in plain words, with one everyday analogy, picture-in-your-head or real-life (clinical when it fits) example somewhere in the lesson. Mark key words with **bold**. "title" is a short, friendly heading. "terms" lists the ids of key terms the step uses; "figure" is the id of a figure that helps with this step, or ""; "table" is the id of a table the step shows, or "". EVERY table and figure of an objective gets a step of its own that shows it (by its id) and explains it simply: what it shows, how to read it, and the one thing to remember, with the labels or rows that matter.
 - "recap": 1–2 sentences: the one thing to remember.
 - "outcome_answer": the answer the learning outcome itself asks for, the way a top student would write it on a test: if it says "List the four stages", list them in order; "Describe … in two sentences" gets exactly two sentences; "Compare" gives the differences and similarities; "Diagram" or "Draw" becomes a numbered, labeled description of the diagram in words. Plain words, exact, complete. The lesson should build up to this answer.
 - "cards": 5–10 flashcards for the facts of this objective that are NOT just "define this term" (those exist already): how things work, causes and effects, compare/contrast, steps in order, numbers, locations, functions, examples. "front" is a short question; "back" is a short, complete answer.
@@ -151,7 +151,7 @@ Reply with ONE JSON object only, no markdown, in exactly this shape:
  "outcome_answer": "",
  "cards": [{"front": "", "back": ""}],
  "terms": [{"term": "", "definition": "", "simple": "", "mnemonic": "", "example": ""}],
- "tables": [{"title": "", "headers": [""], "rows": [[""]], "takeaway": ""}],
+ "tables": [{"title": "", "headers": [""], "rows": [[""]], "takeaway": "", "explain": "how to read it, in 2–4 plain sentences"}],
  "questions": [{"type": "mc", "prompt": "", "choices": ["", "", "", ""], "answer": [0], "hint": "", "explain": "", "term": "", "level": 1}]
 }]}
 Include EVERY objective listed under WORK ON, in that order. Each objective is one of the book's learning outcomes: everything you write for it must serve that outcome.
@@ -221,7 +221,7 @@ Reply with ONE JSON object only, no markdown:
  "steps": [{"title": "", "text": "", "terms": ["term id or name"], "figure": ""}],
  "cards": [{"front": "", "back": ""}],
  "terms": [{"term": "", "definition": "", "simple": "", "mnemonic": "", "example": ""}],
- "tables": [{"title": "", "headers": [""], "rows": [[""]], "takeaway": ""}],
+ "tables": [{"title": "", "headers": [""], "rows": [[""]], "takeaway": "", "explain": "how to read it, in 2–4 plain sentences"}],
  "questions": [{"type": "mc", "prompt": "", "choices": ["", "", "", ""], "answer": [0], "hint": "", "explain": "", "term": "", "level": 1}]
 }]}
 

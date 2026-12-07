@@ -684,7 +684,7 @@ object DeepCheck {
                 val title = t.str("title").trim()
                 val rows = arrays(t.optJSONArray("rows")).map { stringsOf(it) }.filter { r -> r.any { it.isNotBlank() } }
                 if (title.isEmpty() || rows.isEmpty() || norm(title) in tableKeys) continue
-                tables.add(TableBlock(ids.next("tb"), title, t.strList("headers"), rows, t.str("takeaway"), oid))
+                tables.add(TableBlock(ids.next("tb"), title, t.strList("headers"), rows, t.str("takeaway"), oid, t.str("explain")))
                 tableKeys.add(norm(title))
                 log.tables++
             }

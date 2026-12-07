@@ -671,13 +671,18 @@ internal class Geo(val w: Float, val h: Float, val foeBox: Float, val meBox: Flo
     val me get() = Offset(meX + meBox / 2, meY + meBox * 0.55f)
 }
 
+/** How tall the battle stage is: a good share of the screen, so the fight stays in view while you answer. */
+@Composable
+fun battleHeight(share: Float = 0.38f): Dp =
+    (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * share).dp.coerceIn(220.dp, 350.dp)
+
 /**
  * The battle stage: the foe on its platform at the top right with its nameplate, your partner at the
  * bottom left with HP and the special meter, a text box along the bottom, and every move played out
- * between them. [height] 220dp fits above a question on a phone.
+ * between them.
  */
 @Composable
-fun BattleStage(bout: Bout, modifier: Modifier = Modifier, height: Dp = 220.dp) {
+fun BattleStage(bout: Bout, modifier: Modifier = Modifier, height: Dp = battleHeight()) {
     val s = remember(bout) { StageState(bout) }
     val lively = Motion.lively
     androidx.compose.runtime.DisposableEffect(Unit) {
@@ -695,8 +700,8 @@ fun BattleStage(bout: Bout, modifier: Modifier = Modifier, height: Dp = 220.dp) 
         val h = constraints.maxHeight.toFloat()
         // Like the games: the foe top right with its plate top left; your partner bottom left with its
         // plate bottom right, just above the text box. Sized so no plate covers a creature.
-        val foeBox = min(h * 0.38f, w * 0.27f)
-        val meBox = min(h * 0.44f, w * 0.3f)
+        val foeBox = min(h * 0.38f, w * 0.31f)
+        val meBox = min(h * 0.44f, w * 0.35f)
         val tbox = 54f * px
         val geo = Geo(
             w, h, foeBox, meBox,

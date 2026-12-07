@@ -12,6 +12,8 @@ data class Beat(
     val text: String,
     val terms: List<String> = emptyList(),
     val figure: String = "",
+    /** A table this step shows and explains ("" if none). */
+    val table: String = "",
 )
 
 /** A learning objective (outcome) from the book, with a plain-words version and a step-by-step lesson. */
@@ -49,6 +51,8 @@ data class TableBlock(
     val rows: List<List<String>>,
     val takeaway: String,
     val objective: String,
+    /** How to read it and what it shows, in plain words. */
+    val explain: String = "",
 )
 
 /** A diagram or picture saved with the study set (the file lives in the set's folder). */
@@ -122,6 +126,7 @@ data class Deck(
     val hasLessons get() = objectives.any { it.lesson.isNotEmpty() }
     fun term(id: String) = terms.firstOrNull { it.id == id }
     fun figure(id: String) = figures.firstOrNull { it.id == id }
+    fun table(id: String) = tables.firstOrNull { it.id == id }
     fun card(id: String) = cards.firstOrNull { it.id == id }
     fun cardsFor(o: Objective) = cards.filter { it.objective == o.id }
     fun objective(id: String) = objectives.firstOrNull { it.id == id }
@@ -163,7 +168,7 @@ data class Deck(
             JSONObject().put("id", it.id).put("text", it.text).put("simple", it.simple)
                 .put("explain", it.explain).put("terms", strings(it.terms)).put("recap", it.recap).put("section", it.section).put("answer", it.answer)
                 .put("lesson", JSONArray(it.lesson.map { b ->
-                    JSONObject().put("title", b.title).put("text", b.text).put("terms", strings(b.terms)).put("figure", b.figure)
+                    JSONObject().put("title", b.title).put("text", b.text).put("terms", strings(b.terms)).put("figure", b.figure).put("table", b.table)
                 }))
         }))
         .put("cards", JSONArray(cards.map {
@@ -177,7 +182,7 @@ data class Deck(
         .put("tables", JSONArray(tables.map {
             JSONObject().put("id", it.id).put("title", it.title).put("headers", strings(it.headers))
                 .put("rows", JSONArray(it.rows.map { r -> strings(r) }))
-                .put("takeaway", it.takeaway).put("objective", it.objective)
+                .put("takeaway", it.takeaway).put("objective", it.objective).put("explain", it.explain)
         }))
         .put("figures", JSONArray(figures.map {
             JSONObject().put("id", it.id).put("file", it.file).put("caption", it.caption)
@@ -204,7 +209,7 @@ data class Deck(
             objectives = objects(o.optJSONArray("objectives")).map {
                 Objective(
                     it.str("id"), it.str("text"), it.str("simple"), it.str("explain"), it.strList("terms"),
-                    objects(it.optJSONArray("lesson")).map { b -> Beat(b.str("title"), b.str("text"), b.strList("terms"), b.str("figure")) },
+                    objects(it.optJSONArray("lesson")).map { b -> Beat(b.str("title"), b.str("text"), b.strList("terms"), b.str("figure"), b.str("table")) },
                     it.str("recap"),
                     it.str("section"),
                     it.str("answer"),
@@ -220,7 +225,7 @@ data class Deck(
                 TableBlock(
                     it.str("id"), it.str("title"), it.strList("headers"),
                     arrays(it.optJSONArray("rows")).map { r -> stringsOf(r) },
-                    it.str("takeaway"), it.str("objective"),
+                    it.str("takeaway"), it.str("objective"), it.str("explain"),
                 )
             },
             figures = objects(o.optJSONArray("figures")).map {

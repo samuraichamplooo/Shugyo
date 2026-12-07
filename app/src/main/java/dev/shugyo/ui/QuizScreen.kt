@@ -164,7 +164,7 @@ fun QuizScreen(deckId: String, objectiveId: String, missedOnly: Boolean) {
 
     Screen("Question ${index + 1} of ${questions.size}", subtitle = "$right right · +$xp XP", buddy = true) {
         Bar((index + 1f) / questions.size, QuizColor, height = 4.dp, modifier = Modifier.padding(horizontal = 16.dp))
-        BattleStage(bout, Modifier.padding(top = 6.dp), height = 204.dp)
+        BattleStage(bout, Modifier.padding(top = 6.dp))
         LazyColumn(
             Modifier.weight(1f),
             state = listState,

@@ -195,7 +195,7 @@ fun TrialScreen(deckId: String, section: String) {
     Screen("Section Trial · $number", subtitle = section.substringAfter(' ')) {
         // The duel: the battle stage while the trial runs.
         val playing = started && !done && queue.getOrNull(at) is TrialItem.Play
-        if (playing) Unit else if (started && !done) BattleStage(bout, height = 204.dp) else Row(
+        if (playing) Unit else if (started && !done) BattleStage(bout) else Row(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 6.dp),
