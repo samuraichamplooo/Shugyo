@@ -16,7 +16,10 @@ import kotlin.random.Random
  * SoundPool; the music loops with a MediaPlayer while a battle is on screen.
  */
 object Sound {
-    enum class Fx { BLIP_ME, BLIP_FOE, HIT, CRIT, HURT, SPECIAL, KO, VS, WIN, RIGHT, WRONG, COIN, LEVEL, EVOLVE, CHARGE }
+    enum class Fx {
+        BLIP_ME, BLIP_FOE, HIT, CRIT, HURT, SPECIAL, KO, VS, WIN, RIGHT, WRONG, COIN, LEVEL, EVOLVE, CHARGE,
+        WHOOSH, SMASH, ROAR, LAUGH, POISON, ZAP, SLEEP, DIZZY, BURN, CURE,
+    }
 
     private const val RATE = 22050
     private const val VERSION = 1
@@ -29,8 +32,14 @@ object Sound {
     private var playing = ""
     /** Track files that are ready: id → file ("classic" plus [Music.tracks]). */
     private val musicFiles = java.util.concurrent.ConcurrentHashMap<String, File>()
-    private var wantedTrack = "classic"
-    private var wildFlip = false
+    /** Which mix the battle on screen wants ("battle", "lesson", "boss", "calm"). */
+    private var pool = "battle"
+    /** The track picked for now from the mix. */
+    private var current = ""
+    private val recent = ArrayDeque<String>()
+    private var wraps = 0
+    private var lastPos = 0
+    private var needLoops = 2
     private var preview: MediaPlayer? = null
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private var musicWanted = 0
@@ -92,23 +101,88 @@ object Sound {
     val tracks: List<Triple<String, String, String>>
         get() = listOf(Triple("classic", "Dojo Classic", "The original battle theme")) + Music.tracks.map { Triple(it.id, it.title, it.about) }
 
-    /** The track for a kind of battle: each mode has its own; quizzes alternate between two. */
-    fun trackFor(kind: String, befriends: Boolean): String = when {
-        befriends -> "pagoda"
-        kind == "SENSEI" -> "bamboo"
-        kind == "GATEKEEPER" -> "shrine"
-        kind == "SHIHAN" -> "gate"
-        else -> {
-            wildFlip = !wildFlip
-            if (wildFlip) "neon" else "classic"
+    /** The tracks each kind of battle shuffles through. */
+    private val pools = mapOf(
+        "battle" to listOf("shrine", "neon", "classic", "ronin", "thunder", "sakura", "oni"),
+        "lesson" to listOf("bamboo", "ronin", "sakura", "shrine", "neon", "lantern", "classic"),
+        "boss" to listOf("gate", "thunder", "oni", "shrine"),
+        "calm" to listOf("pagoda", "bamboo", "lantern", "sakura"),
+    )
+
+    /** The mix for a kind of battle. */
+    fun poolFor(kind: String, befriends: Boolean): String = when {
+        befriends -> "calm"
+        kind == "SENSEI" -> "lesson"
+        kind == "SHIHAN" -> "boss"
+        else -> "battle"
+    }
+
+    /** A battle came on screen: the music plays while at least one is showing, a fresh pick from its mix. */
+    fun battleStart(pool: String = "battle") {
+        this.pool = pool
+        current = ""
+        musicWanted++
+        syncMusic()
+    }
+
+    /** A track from the mix that wasn't played just now. */
+    private fun pick(): String {
+        val ready = (pools[pool] ?: listOf("classic")).filter { musicFiles.containsKey(it) }
+        if (ready.isEmpty()) return "classic"
+        val fresh = ready.filter { it !in recent && it != playing }
+        val id = fresh.ifEmpty { ready.filter { it != playing } }.ifEmpty { ready }.random()
+        recent.addLast(id)
+        while (recent.size > 3) recent.removeFirst()
+        return id
+    }
+
+    /** Counts a track's loops; after a minute or so, fades into the next track in the mix. */
+    private val watch: Runnable = object : Runnable {
+        override fun run() {
+            val m = music ?: return
+            try {
+                if (m.isPlaying && Prefs.current.musicTrack.isEmpty()) {
+                    val pos = m.currentPosition
+                    if (pos < lastPos - 1000) wraps++
+                    lastPos = pos
+                    if (wraps >= needLoops) {
+                        fadeToNext(m)
+                        return
+                    }
+                }
+            } catch (e: Throwable) {
+                return
+            }
+            main.postDelayed(this, 500)
         }
     }
 
-    /** A battle came on screen: the music plays while at least one is showing. */
-    fun battleStart(track: String = "classic") {
-        wantedTrack = track
-        musicWanted++
-        syncMusic()
+    private fun fadeToNext(m: MediaPlayer) {
+        var v = 0.32f
+        val step = object : Runnable {
+            override fun run() {
+                if (music !== m) return
+                v -= 0.04f
+                if (v > 0f) {
+                    try {
+                        m.setVolume(v, v)
+                    } catch (e: Throwable) {
+                        // Released.
+                    }
+                    main.postDelayed(this, 70)
+                    return
+                }
+                try {
+                    m.release()
+                } catch (e: Throwable) {
+                    // Released.
+                }
+                music = null
+                current = pick()
+                syncMusic()
+            }
+        }
+        main.post(step)
     }
 
     /** Plays a few seconds of a track (from Settings). */
@@ -156,13 +230,13 @@ object Sound {
     @Synchronized
     fun syncMusic() {
         val want = ready && musicWanted > 0 && foreground && Prefs.current.musicOn
-        // Your pick in Settings, else the battle's own track, else the classic while it's being made.
-        val pick = Prefs.current.musicTrack
-        val track = when {
-            pick.isNotEmpty() && musicFiles.containsKey(pick) -> pick
-            musicFiles.containsKey(wantedTrack) -> wantedTrack
-            else -> "classic"
+        // Your pick in Settings, else the mix (the classic stands in while the others are first made).
+        val pin = Prefs.current.musicTrack.takeIf { it.isNotEmpty() && musicFiles.containsKey(it) }
+        val mix = pools[pool] ?: emptyList()
+        if (want && pin == null && (current.isEmpty() || !musicFiles.containsKey(current) || (current == "classic" && "classic" !in mix))) {
+            current = pick()
         }
+        val track = pin ?: current.ifEmpty { "classic" }
         try {
             if (want && music != null && playing != track) {
                 music?.release()
@@ -178,6 +252,12 @@ object Sound {
                     mp.prepare()
                     mp.setVolume(0.32f, 0.32f)
                     music = mp
+                    wraps = 0
+                    lastPos = 0
+                    val dur = mp.duration.coerceAtLeast(1)
+                    needLoops = ((55_000 + dur - 1) / dur).coerceIn(1, 4)
+                    main.removeCallbacks(watch)
+                    main.postDelayed(watch, 500)
                 }
                 if (!m.isPlaying) m.start()
             } else {
@@ -268,7 +348,37 @@ object Sound {
             tone(55.0, 220.0, 1460, TRI, 0.22, 0.6),
         )
         Fx.CHARGE -> tone(200.0, 1400.0, 300, PULSE, 0.18, 0.5)
+        Fx.WHOOSH -> tone(3200.0, 500.0, 190, NOISE, 0.16, 1.6)
+        Fx.SMASH -> mix(
+            tone(130.0, 34.0, 300, TRI, 0.55, 2.4),
+            tone(2600.0, 300.0, 220, NOISE, 0.32, 3.0),
+            tone(90.0, 45.0, 260, SQUARE, 0.12, 4.0),
+        )
+        Fx.ROAR -> mix(
+            tone(95.0, 62.0, 720, SQUARE, 0.12, 1.1),
+            tone(180.0, 80.0, 720, NOISE, 0.12, 0.9),
+            tone(142.0, 70.0, 720, PULSE, 0.07, 1.4),
+        )
+        Fx.LAUGH -> seq(
+            tone(note(7), note(4), 80, SQUARE, 0.11, 1.5), silence(45),
+            tone(note(5), note(2), 80, SQUARE, 0.11, 1.5), silence(45),
+            tone(note(3), note(-2), 140, SQUARE, 0.11, 1.5),
+        )
+        Fx.POISON -> seq(
+            tone(620.0, 300.0, 90, SQUARE, 0.1, 2.0), tone(520.0, 260.0, 90, SQUARE, 0.1, 2.0),
+            tone(440.0, 200.0, 110, SQUARE, 0.1, 2.0), tone(300.0, 140.0, 180, TRI, 0.16, 2.0),
+        )
+        Fx.ZAP -> mix(tone(2000.0, 900.0, 300, NOISE, 0.13, 1.4), arp(listOf(24, 12, 27, 15, 24, 12), 45, PULSE, 0.08))
+        Fx.SLEEP -> arp(listOf(7, 4, 0, -5, -8), 130, TRI, 0.15)
+        Fx.DIZZY -> seq(
+            tone(700.0, 950.0, 90, TRI, 0.15, 0.5), tone(950.0, 600.0, 90, TRI, 0.15, 0.5),
+            tone(600.0, 880.0, 90, TRI, 0.15, 0.5), tone(880.0, 480.0, 140, TRI, 0.15, 1.0),
+        )
+        Fx.BURN -> mix(tone(5200.0, 1800.0, 420, NOISE, 0.12, 1.8), tone(320.0, 140.0, 320, TRI, 0.14, 2.5))
+        Fx.CURE -> arp(listOf(0, 7, 12, 16, 19), 55, PULSE, 0.1)
     }
+
+    private fun silence(ms: Int) = FloatArray(RATE * ms / 1000)
 
     /**
      * The battle theme: eight bars at 150 bpm on the Japanese "in" scale (A, B♭, D, E, F), a thin-square

@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -97,8 +98,44 @@ internal sealed interface Act {
     data class Hit(
         val foeFrom: Int, val foeTo: Int, val label: String, val term: String, val level: Int,
         val special: Boolean, val spFrom: Int, val spTo: Int, val me: Int,
+        /** Right answers in a row. */
+        val combo: Int = 0,
+        val meStBefore: Status = Status.NONE, val meSt: Status = Status.NONE,
+        val foeStBefore: Status = Status.NONE, val foeSt: Status = Status.NONE,
+        /** The status this hit left on the foe. */
+        val inflict: Status = Status.NONE,
+        /** The status your partner shook off. */
+        val cured: Status = Status.NONE,
+        /** Your partner was asleep: this answer woke it up. */
+        val woke: Boolean = false,
+        /** HP your partner lost to poison or a burn this turn (your partner's HP before it: [meBefore]). */
+        val chip: Int = 0, val meBefore: Int = me,
+        /** Paralysis kept the special meter from filling. */
+        val spBlocked: Boolean = false,
+        /** Dazed: your partner hurt itself and lost a bit of the meter. */
+        val confused: Boolean = false,
+        /** The foe had a status: the hit charged the meter twice. */
+        val open: Boolean = false,
     ) : Act
-    data class Miss(val meFrom: Int, val meTo: Int, val label: String, val term: String, val foe: Int, val sp: Int) : Act
+    data class Miss(
+        val meFrom: Int, val meTo: Int, val label: String, val term: String, val foe: Int, val sp: Int,
+        val turn: FoeTurn = FoeTurn.ATTACK,
+        val inflict: Status = Status.NONE,
+        val meStBefore: Status = Status.NONE, val meSt: Status = Status.NONE,
+        val foeStBefore: Status = Status.NONE, val foeSt: Status = Status.NONE,
+        /** Wrong answers in a row. */
+        val misses: Int = 1,
+        val heavy: Boolean = false,
+        /** Asleep, your partner took double. */
+        val sleepHit: Boolean = false,
+        /** Dazed, your partner also hurt itself. */
+        val dazedHit: Boolean = false,
+        /** The foe's burn or poison weakened its attack. */
+        val weakened: Boolean = false,
+        /** Poison or a burn drained the special meter. */
+        val drained: Boolean = false,
+        val spFrom: Int = sp,
+    ) : Act
     data class NewFoe(val foe: Int, val me: Int, val sp: Int, val line: String, val shiny: Boolean = false) : Act
     data class Charge(val sp: Int, val text: String) : Act
     data class Revive(val me: Int, val foe: Int, val sp: Int) : Act
@@ -108,8 +145,13 @@ internal sealed interface Act {
 
 /**
  * A fight on the battle stage: your partner against a foe, like Germ Quest. A screen keeps one, calls
- * [intro] when it starts, [hit] for a right answer and [miss] for a wrong one, giving the HP after; the
- * stage plays the moves, the damage, the lines and the knockouts. HP is the screen's to decide.
+ * [intro] when it starts, [hit] for a right answer and [miss] (or [wrong]) for a wrong one; the stage plays
+ * the moves, the damage, the statuses, the lines and the knockouts.
+ *
+ * HP: with [miss] the screen decides your partner's HP (lessons, trials and exams, where HP shows how many
+ * misses you can still afford); with [wrong] the bout does, and misses in a row hit harder, a sleeping
+ * partner takes double, poison and burns chip away, and a paralyzed or sleeping foe may not attack at all.
+ * Statuses sap or boost the special meter everywhere.
  */
 class Bout(
     partner: Pair<Species, Int>?,
@@ -143,7 +185,14 @@ class Bout(
     /** The special meter: full at [SP_MAX], and the next right answer is the special move. */
     var sp by mutableIntStateOf(0)
         private set
+    var meStatus by mutableStateOf(Status.NONE)
+        private set
+    var foeStatus by mutableStateOf(Status.NONE)
+        private set
+    private var meTurns = 0
+    private var foeTurns = 0
     private var streak = 0
+    private var misses = 0
     /** Ten right in a row: the next foe to step in is shiny. */
     private var shinyNext = false
     var foeShiny by mutableStateOf(false)
@@ -156,16 +205,31 @@ class Bout(
         acts.trySend(Act.Intro)
     }
 
+    private fun chipDamage() = (myMax / 20).coerceIn(3, 8)
+
     /** A right answer: the foe drops to [to] HP. [strong] (a harder question) lands as super effective. */
     fun hit(to: Int, label: String = "", term: String = "", strong: Boolean = false) {
         val from = foeHp
         streak++
+        misses = 0
         if (streak % 10 == 0 && !shinyNext) {
             shinyNext = true
         }
+        val meStBefore = meStatus
+        val foeStBefore = foeStatus
         val special = sp >= SP_MAX
         val spFrom = sp
-        sp = if (special) 0 else (sp + 1).coerceAtMost(SP_MAX)
+        // Paralysis or sleep: the meter can't fill. A foe with a status is open: it fills twice.
+        val spBlocked = !special && (meStatus == Status.PARALYZE || meStatus == Status.SLEEP)
+        val open = !special && !spBlocked && foeStatus != Status.NONE
+        val confused = !special && meStatus == Status.DAZE && Random.nextInt(100) < 40
+        sp = when {
+            special -> 0
+            spBlocked -> sp
+            confused -> (sp - 1).coerceAtLeast(0)
+            open -> (sp + 2).coerceAtMost(SP_MAX)
+            else -> (sp + 1).coerceAtMost(SP_MAX)
+        }
         foeHp = to.coerceIn(0, foeMax)
         val level = when {
             special -> 3
@@ -173,7 +237,58 @@ class Bout(
             streak >= 3 || strong -> 1
             else -> 0
         }
-        acts.trySend(Act.Hit(from, foeHp, label.ifEmpty { "−${from - foeHp}" }, term, level, special, spFrom, sp, myHp))
+        // Your partner's status plays out.
+        var woke = false
+        var cured = Status.NONE
+        var chip = 0
+        val meBefore = myHp
+        when (meStatus) {
+            Status.NONE -> {}
+            Status.SLEEP -> {
+                woke = true
+                meStatus = Status.NONE
+            }
+            else -> {
+                if (ownsHp && (meStatus == Status.POISON || meStatus == Status.BURN) && myHp > 1) {
+                    chip = minOf(chipDamage(), myHp - 1)
+                    myHp -= chip
+                }
+                meTurns--
+                if (meTurns <= 0 || streak >= 2) {
+                    cured = meStatus
+                    meStatus = Status.NONE
+                }
+            }
+        }
+        // The foe's status wears off; a strong hit can leave a new one.
+        var inflict = Status.NONE
+        if (foeStatus != Status.NONE) {
+            foeTurns--
+            if (foeTurns <= 0) foeStatus = Status.NONE
+        }
+        if (foeHp == 0) {
+            foeStatus = Status.NONE
+        } else if (foeStatus == Status.NONE && foeStBefore == Status.NONE) {
+            val chance = when (level) {
+                3 -> 75
+                2 -> 40
+                1 -> 22
+                else -> 10
+            }
+            if (Random.nextInt(100) < chance) {
+                inflict = statusFor(me.first.element)
+                // Where the screen decides HP, a sleeping foe would still attack: daze it instead.
+                if (inflict == Status.SLEEP && !ownsHp) inflict = Status.DAZE
+                foeStatus = inflict
+                foeTurns = 3
+            }
+        }
+        acts.trySend(
+            Act.Hit(
+                from, foeHp, label.ifEmpty { "−${from - foeHp}" }, term, level, special, spFrom, sp, myHp,
+                streak, meStBefore, meStatus, foeStBefore, foeStatus, inflict, cured, woke, chip, meBefore, spBlocked, confused, open,
+            ),
+        )
         if (special) dev.shugyo.data.Bag.note(dev.shugyo.data.Bag.Ev.SPECIAL)
         if (streak % 10 == 0) acts.trySend(Act.Line(Who.SYS, "✨ $streak in a row! Something shimmers nearby…"))
         if (from > 0 && foeHp == 0) {
@@ -193,12 +308,92 @@ class Bout(
         acts.trySend(Act.Block(myHp, foeHp, sp))
     }
 
-    /** A wrong answer: your partner drops to [to] HP. */
-    fun miss(to: Int, label: String = "", term: String = "") {
+    /** The bout decides your partner's HP (quizzes, flashcards): see [wrong]. */
+    private var ownsHp = false
+
+    /** A wrong answer where the screen decides your partner's HP: it drops to [to]. */
+    fun miss(to: Int, label: String = "", term: String = "") = foeTurn(to, label, term, 10)
+
+    /**
+     * A wrong answer where the bout decides the damage: [base] HP, more for misses in a row (×1.5, ×2, ×2.5),
+     * double while asleep, plus poison; none if the foe is too paralyzed or sleepy to attack.
+     */
+    fun wrong(term: String = "", base: Int = 10) {
+        ownsHp = true
+        foeTurn(null, "", term, base)
+    }
+
+    private fun foeTurn(given: Int?, label: String, term: String, base: Int) {
         streak = 0
+        misses++
         val from = myHp
-        myHp = to.coerceIn(0, myMax)
-        acts.trySend(Act.Miss(from, myHp, label.ifEmpty { "−${from - myHp}" }, term, foeHp, sp))
+        val spFrom = sp
+        val meStBefore = meStatus
+        val foeStBefore = foeStatus
+        // The foe's own status first.
+        var turn = FoeTurn.ATTACK
+        if (given == null) {
+            turn = when (foeStatus) {
+                Status.PARALYZE -> if (Random.nextInt(100) < 50) FoeTurn.STUCK else FoeTurn.ATTACK
+                Status.SLEEP -> FoeTurn.ASLEEP
+                Status.DAZE -> if (Random.nextInt(100) < 40) FoeTurn.SELF_HIT else FoeTurn.ATTACK
+                else -> FoeTurn.ATTACK
+            }
+        }
+        if (foeStatus != Status.NONE) {
+            foeTurns--
+            if (foeStatus == Status.SLEEP || foeTurns <= 0) foeStatus = Status.NONE
+        }
+        var dmg = 0
+        var sleepHit = false
+        var dazedHit = false
+        var weakened = false
+        if (given != null) {
+            myHp = given.coerceIn(0, myMax)
+            dmg = from - myHp
+        } else if (turn == FoeTurn.ATTACK) {
+            var d = base * (1.0 + 0.5 * (misses - 1).coerceAtMost(3))
+            if (meStatus == Status.SLEEP) {
+                d *= 2
+                sleepHit = true
+            }
+            if (foeStBefore == Status.BURN || foeStBefore == Status.POISON) {
+                d *= 0.7
+                weakened = true
+            }
+            if (meStatus == Status.DAZE && Random.nextBoolean()) {
+                d += base / 2.0
+                dazedHit = true
+            }
+            if (meStatus == Status.POISON || meStatus == Status.BURN) d += chipDamage()
+            dmg = d.roundToInt().coerceAtLeast(1)
+            myHp = (myHp - dmg).coerceAtLeast(0)
+        }
+        // Poison and burns sap the special meter.
+        val drained = (meStatus == Status.POISON || meStatus == Status.BURN) && sp > 0 && sp < SP_MAX
+        if (drained) sp--
+        // The foe's hit can leave a status; misses in a row make it likely.
+        var inflict = Status.NONE
+        if (turn == FoeTurn.ATTACK && myHp > 0 && meStatus == Status.NONE) {
+            val chance = when {
+                misses >= 3 -> 85
+                misses == 2 -> 60
+                else -> 28
+            }
+            if (Random.nextInt(100) < chance) {
+                inflict = statusFor(foe.element)
+                meStatus = inflict
+                meTurns = 3
+            }
+        }
+        if (myHp == 0) meStatus = Status.NONE
+        val heavy = misses >= 2 || sleepHit || dmg >= base * 2
+        acts.trySend(
+            Act.Miss(
+                from, myHp, label.ifEmpty { if (dmg > 0) "−$dmg" else "" }, term, foeHp, sp,
+                turn, inflict, meStBefore, meStatus, foeStBefore, foeStatus, misses, heavy, sleepHit, dazedHit, weakened, drained, spFrom,
+            ),
+        )
     }
 
     /** The next opponent steps in ([line]: what the text box says, instead of the usual entrance). */
@@ -208,6 +403,7 @@ class Bout(
         foeTitle = title
         foeMax = max.coerceAtLeast(1)
         foeHp = hp.coerceIn(0, foeMax)
+        foeStatus = Status.NONE
         foeShiny = shinyNext
         shinyNext = false
         acts.trySend(Act.NewFoe(foeHp, myHp, sp, if (foeShiny) "✨ A shiny ${s.name} appeared!" else line, foeShiny))
@@ -224,9 +420,11 @@ class Bout(
         foeTitle = title
     }
 
-    /** Your partner gets back up (an onigiri, a new round). */
+    /** Your partner gets back up (an onigiri, a new round), its status gone. */
     fun revive(to: Int = myMax) {
         myHp = to.coerceIn(0, myMax)
+        meStatus = Status.NONE
+        misses = 0
         acts.trySend(Act.Revive(myHp, foeHp, sp))
     }
 
@@ -255,54 +453,65 @@ private object Lines {
 
     val foe = mapOf(
         FoeKind.WILD to Set(
-            "A wild {foe} appeared!",
-            listOf("Think you know this chapter?", "Nobody gets past me without studying!", "I've been waiting for a challenger!", "Show me what you've got!"),
-            listOf("Ow! You actually studied!", "That one stung!", "How did you know that?!", "Okay, okay, you're good."),
-            listOf("You really know {t}!", "{t}?! You got it right?!", "Ugh, {t} was my best trick!"),
-            listOf("Ha! Read that part again!", "Not quite, rookie!", "That one's coming back to haunt you!", "Missed me!"),
-            listOf("{t} tripped you up!", "Mixed up {t}, huh?", "Brush up on {t}!"),
-            listOf("I'm… running out of tricks…", "Maybe you did study…"),
+            "A wild {foe} appeared! It's spoiling for a fight!",
+            listOf("Think you know this chapter? Prove it!", "I'll knock that knowledge right out of you!", "Fresh challenger! You look tasty!", "Nobody gets past me without studying!"),
+            listOf("Gah! You actually studied!", "That one STUNG!", "How did you know that?!", "Grr… lucky guess!"),
+            listOf("You really know {t}?!", "{t}?! Ugh, that was my best trick!", "Fine, you know {t}. Next one gets you!"),
+            listOf("HA! Read that part again!", "Too easy! Is that all?", "Missed! You're mine now!", "Gotcha! Rookie mistake!"),
+            listOf("{t} tripped you up! Ha!", "Mixed up {t}? I'll hit it again!", "{t} is your weak spot. I can smell it!"),
+            listOf("I'm… running out of tricks…", "No… not to a student…!"),
             listOf("You… really know your stuff…", "I'll be back… after I study…"),
         ),
         FoeKind.SENSEI to Set(
-            "{foe} wants to spar!",
-            listOf("Show me what this lesson taught you.", "A good student answers without peeking.", "Ready? Let's see if it stuck."),
-            listOf("Well struck!", "You were listening!", "Good form!", "That's the idea!"),
-            listOf("Yes! That's {t}!", "You've got {t} down."),
-            listOf("Not quite. Look at that step again.", "Close, but remember the lesson.", "Breathe, read, try again."),
-            listOf("Think about {t} again.", "{t} is the key here."),
-            listOf("You've learned well…", "Almost there, student!"),
-            listOf("Splendid! This lesson is yours.", "I yield! Well trained."),
+            "{foe} drops into a stance. It's not holding back!",
+            listOf("Show me this lesson, or get swept off the mat.", "I don't go easy on students I believe in.", "Guard up. I'm coming for every weak spot.", "Hesitate, and you lose."),
+            listOf("Hn! Good strike.", "Better… but I'm still standing!", "Grr… so you WERE listening.", "That's the spirit! Again!"),
+            listOf("{t}… you nailed it. Don't get cocky.", "So {t} stuck. Let's see what else did."),
+            listOf("Sloppy! Again!", "Is that all your studying gave you?", "Too slow! Read it again!", "I expected more from you!"),
+            listOf("{t} is your weak spot. I'll strike it again!", "You fumbled {t}. Fix it, or fall!"),
+            listOf("Hah… you're stronger than you look…", "Don't you dare let up now!"),
+            listOf("Splendid… this lesson is yours.", "I yield… well fought, student."),
         ),
         FoeKind.GATEKEEPER to Set(
-            "{foe} blocks the gate!",
-            listOf("None pass without every key term.", "This section's secrets are mine to guard.", "Prove you know all of it."),
-            listOf("Hmph! You know this section.", "A crack in my gate!", "Lucky… or did you study?"),
-            listOf("You know {t}?!", "{t}… correct. Grr."),
-            listOf("The gate holds!", "Wrong! That one comes back.", "Not good enough to pass!"),
-            listOf("{t} isn't yours yet!", "Learn {t}, then return!"),
-            listOf("My gate… is cracking…", "Just a few more… and you're through…"),
-            listOf("The gate… is open…", "You may pass… this time."),
+            "{foe} slams the gate shut!",
+            listOf("No one passes while I stand!", "Every key term, or turn back NOW.", "I've crushed a hundred students at this gate.", "This section's secrets are mine to guard!"),
+            listOf("Grr! A crack in my gate!", "Lucky strike… it won't happen twice!", "Hmph! You know this section."),
+            listOf("{t}?! Tch… correct.", "So you know {t}. The next one breaks you!"),
+            listOf("The gate holds! Crawl back and study!", "Wrong! I'll throw that at you again!", "You'll NEVER pass like that!"),
+            listOf("{t} isn't yours. Not even close!", "Forgot {t}? The gate laughs at you!"),
+            listOf("The gate… is cracking…!", "No… I won't fall to a student…!"),
+            listOf("The gate… is open… go.", "You may pass… this time."),
         ),
         FoeKind.SHIHAN to Set(
-            "{foe} accepts your challenge!",
-            listOf("An exam shows the truth of your training.", "Eighty percent, or you don't leave this hall.", "Every chapter. Every term. Begin."),
-            listOf("Impressive.", "Your training shows.", "Hmph. Well answered."),
-            listOf("You know {t} well.", "{t}. Correct."),
-            listOf("Careless!", "The real exam won't forgive that.", "Focus!"),
-            listOf("{t} escapes you.", "Review {t}."),
-            listOf("You've… grown strong…", "Is this… your full power?"),
+            "{foe} rises. The whole dojo trembles!",
+            listOf("This exam decides your fate. Begin.", "Eighty percent, or you leave in defeat.", "I've watched you train. Now I break you.", "Every chapter. Every term. No mercy."),
+            listOf("Impressive. But I'm far from finished.", "Your training shows… for now.", "Hmph. Well answered."),
+            listOf("{t}. Correct. Don't relax.", "You know {t}. Prove the rest."),
+            listOf("Careless! The real exam will crush that!", "FOCUS! You're better than this!", "Weak. Again!"),
+            listOf("{t} escapes you. I'll exploit it.", "{t} again? You'll fail it again."),
+            listOf("You've… grown strong…", "Is this… your full power?!"),
             listOf("You have surpassed me. You pass!", "Well done… student."),
         ),
     )
 
     // Your partner speaks English, with a little Japanese (meaning alongside).
-    val brag = listOf("Studied every page!", "いくぞ！ (Let's go!)", "Too easy!", "That's the stuff!", "Knowledge is power!", "よし！ (Alright!)")
-    val hurt = listOf("Ouch! Note to self: reread that.", "痛っ！ (Ouch!)", "I'll get that one next time.", "That one's coming back…")
-    val worried = listOf("Running low… focus up!", "We need a clean hit!", "負けない！ (I won't lose!)")
-    val special = listOf("Time to go all out!", "全力だ！ (Full power!)", "Special attack, charged!")
-    val win = listOf("やった！ (We did it!)", "Another one down!", "Victory!")
+    val brag = listOf("Studied every page!", "いくぞ！ (Let's go!)", "Too easy!", "That's the stuff!", "Knowledge is power!", "よし！ (Alright!)", "Who's next?!")
+    val hurt = listOf("Ouch! Note to self: reread that.", "痛っ！ (Ouch!)", "I'll get that one next time.", "That one's coming back…", "Ugh… that hurt…")
+    val worried = listOf("Running low… focus up!", "We need a clean hit!", "負けない！ (I won't lose!)", "Hang on… I can still fight!")
+    val special = listOf("Time to go all out!", "全力だ！ (Full power!)", "Special attack, charged!", "Feel THIS!")
+    val win = listOf("やった！ (We did it!)", "Another one down!", "Victory!", "That's how it's done!")
     val back = listOf("I'm not done yet!", "まだまだ！ (Not over yet!)")
+
+    // Shouts in the bubbles over the fighters.
+    val cry = listOf("Hyaa!", "Take this!", "Orryaa!", "Hah!", "Yaah!", "はっ！", "せいっ！")
+    val bigCry = listOf("HAAAAH!", "FULL POWER!", "ORYAAA!", "全力！")
+    val ow = listOf("Gah!", "Ow!", "Ugh!", "Waah!", "Ngh!")
+    val cheer = listOf("Yeah!", "Got it!", "Nice!", "Boom!", "よし！")
+    val foeCry = listOf("Hrraagh!", "Take THIS!", "Too slow!", "Hmph!", "Fall!")
+    val foeOw = listOf("Ngh!", "Gah!", "Grr!", "Tch!", "Guh!")
+    val foeLaugh = listOf("HA HA!", "Heh heh…", "Mwahaha!", "Pathetic!", "Hmph!")
+    val foeGrr = listOf("Grrr…", "Come on!", "Again!", "Hmph.", "Is that it?")
+    val bang = listOf("POW!", "WHAM!", "BAM!", "SMASH!", "KA-POW!", "THWACK!")
 
     private val specials = listOf(
         listOf("Foxfire Waltz", "Kitsune-bi Storm", "Nine-Tail Inferno"),
@@ -352,9 +561,12 @@ private object K {
     const val HAZE = 11
     const val FLAME = 12
     const val SHIELD = 13
+    const val SPARKS = 14
+    const val LINES = 15
+    const val CROSS = 16
 }
 
-private class FloatText(val id: Long, val text: String, val color: Color, val at: Offset, val big: Boolean)
+private class FloatText(val id: Long, val text: String, val color: Color, val at: Offset, val big: Boolean, val comic: Boolean = false)
 
 /** What the stage is showing right now (the fight's numbers trail the [Bout] while moves play). */
 private class StageState(b: Bout) {
@@ -383,7 +595,35 @@ private class StageState(b: Bout) {
     val shakeX = Animatable(0f)
     val meIn = Animatable(0f)
     val foeIn = Animatable(0f)
+    // Statuses on show (they trail the bout like the HP does).
+    var meStatus by mutableStateOf(b.meStatus)
+    var foeStatus by mutableStateOf(b.foeStatus)
+    var nextMe = b.meStatus
+    var nextFoe = b.foeStatus
+    // Wind-ups, how hard moves land, shouts and the foe's temper.
+    var meWind by mutableIntStateOf(0)
+    var foeWind by mutableIntStateOf(0)
+    var mePower by mutableFloatStateOf(1f)
+    var foePower by mutableFloatStateOf(1f)
+    var meHurt by mutableFloatStateOf(1f)
+    var foeHurt by mutableFloatStateOf(1f)
+    var meShout by mutableStateOf<Pair<Long, String>?>(null)
+    var foeShout by mutableStateOf<Pair<Long, String>?>(null)
+    var rage by mutableFloatStateOf(0f)
+    var busy by mutableStateOf(false)
+    var lastAct = 0L
+    val meGlow = Animatable(0f)
+    val shakeY = Animatable(0f)
+    val zoom = Animatable(1f)
+    val meKnock = Animatable(0f)
+    val foeKnock = Animatable(0f)
+    val dark = Animatable(0f)
     private var ids = 0L
+
+    fun shout(me: Boolean, t: String) {
+        val v = SystemClock.uptimeMillis() to t
+        if (me) meShout = v else foeShout = v
+    }
 
     fun say(w: Who, t: String) {
         who = w
@@ -396,8 +636,8 @@ private class StageState(b: Bout) {
         if (me) meEmote = v else foeEmote = v
     }
 
-    fun float(t: String, c: Color, at: Offset, big: Boolean = false) {
-        texts.add(FloatText(ids++, t, c, at, big))
+    fun float(t: String, c: Color, at: Offset, big: Boolean = false, comic: Boolean = false) {
+        texts.add(FloatText(ids++, t, c, at, big, comic))
     }
 }
 
@@ -417,7 +657,7 @@ fun BattleStage(bout: Bout, modifier: Modifier = Modifier, height: Dp = 220.dp) 
     val s = remember(bout) { StageState(bout) }
     val lively = Motion.lively
     androidx.compose.runtime.DisposableEffect(Unit) {
-        Sound.battleStart(Sound.trackFor(bout.kind.name, bout.befriends))
+        Sound.battleStart(Sound.poolFor(bout.kind.name, bout.befriends))
         onDispose { Sound.battleEnd() }
     }
     BoxWithConstraints(
@@ -447,7 +687,51 @@ fun BattleStage(bout: Bout, modifier: Modifier = Modifier, height: Dp = 220.dp) 
             var job: Job? = null
             for (act in bout.acts) {
                 job?.cancel()
-                job = launch { s.play(act, bout, where.value, Motion.lively) }
+                // Whatever the last move was doing, its statuses land.
+                s.meStatus = s.nextMe
+                s.foeStatus = s.nextFoe
+                when (act) {
+                    is Act.Hit -> {
+                        s.nextMe = act.meSt
+                        s.nextFoe = act.foeSt
+                    }
+                    is Act.Miss -> {
+                        s.nextMe = act.meSt
+                        s.nextFoe = act.foeSt
+                    }
+                    is Act.Revive -> s.nextMe = Status.NONE
+                    is Act.NewFoe -> s.nextFoe = Status.NONE
+                    else -> {}
+                }
+                job = launch {
+                    s.busy = true
+                    try {
+                        s.play(act, bout, where.value, Motion.lively)
+                    } finally {
+                        s.busy = false
+                        s.lastAct = SystemClock.uptimeMillis()
+                    }
+                }
+            }
+        }
+        // Between moves the foe stays menacing: it leans in, glowers, growls.
+        LaunchedEffect(bout) {
+            while (true) {
+                delay(Random.nextLong(5500, 9000))
+                if (s.busy || SystemClock.uptimeMillis() - s.lastAct < 3000 || s.foeDown || !Motion.lively) continue
+                if (bout.befriends) {
+                    s.emote(false, listOf("❓", "🎵", "💢", "👀").random())
+                    continue
+                }
+                s.foeWind++
+                delay(260)
+                s.foeCheer++
+                s.emote(false, listOf("😤", "💢", "😈", "👊", "🔥", "😠").random())
+                if (Random.nextInt(3) == 0) s.shout(false, Lines.foeGrr.random())
+                if (!s.meDown && s.shownMe * 4 <= bout.myMax) {
+                    delay(600)
+                    s.emote(true, "😰")
+                }
             }
         }
 
@@ -457,7 +741,12 @@ fun BattleStage(bout: Bout, modifier: Modifier = Modifier, height: Dp = 220.dp) 
         Box(
             Modifier
                 .fillMaxSize()
-                .graphicsLayer { translationX = s.shakeX.value * 9f * px }
+                .graphicsLayer {
+                    translationX = s.shakeX.value * 9f * px
+                    translationY = s.shakeY.value * 7f * px
+                    scaleX = s.zoom.value
+                    scaleY = s.zoom.value
+                }
                 .clip(RoundedCornerShape(22.dp))
                 .background(Brush.verticalGradient(sky(theme, foe.element, bout.me.first.element))),
         ) {
@@ -471,33 +760,72 @@ fun BattleStage(bout: Bout, modifier: Modifier = Modifier, height: Dp = 220.dp) 
                 pad(Offset(geo.foe.x, geo.foeY + foeBox * 0.93f), foeBox * 1.45f, foeBox * 0.24f, foe.element)
                 pad(Offset(geo.me.x, geo.meY + meBox * 0.93f), meBox * 1.5f, meBox * 0.26f, bout.me.first.element)
             }
-            // The foe.
+            // The foe's roar darkens the stage.
             Box(
                 Modifier
-                    .offset { IntOffset((geo.foeX + s.foeIn.value * w * 0.7f).roundToInt(), geo.foeY.roundToInt()) }
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = s.dark.value }
+                    .background(Color(0xFF14030B).copy(alpha = 0.6f)),
+            )
+            // The foe, its menacing aura (stronger the angrier it gets) and its status.
+            val menace = when {
+                bout.befriends -> foe.element.main
+                bout.kind == FoeKind.WILD -> lerpC(foe.element.main, Color(0xFFE0182D), 0.5f)
+                else -> Color(0xFFE0182D)
+            }
+            val auraPower = when {
+                s.foeDown -> 0f
+                bout.befriends -> 0.2f + 0.25f * s.rage
+                else -> 0.35f + 0.65f * s.rage
+            }
+            Box(
+                Modifier
+                    .offset {
+                        IntOffset(
+                            (geo.foeX + s.foeIn.value * w * 0.7f + s.foeKnock.value * foeBox * 0.3f).roundToInt(),
+                            (geo.foeY - s.foeKnock.value * foeBox * 0.06f).roundToInt(),
+                        )
+                    }
                     .size(with(androidx.compose.ui.platform.LocalDensity.current) { foeBox.toDp() }),
             ) {
+                Aura(menace, auraPower, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.25f; scaleY = 1.25f })
                 CreatureView(
                     foe, Modifier.fillMaxSize(), stage = bout.foeStage, faceLeft = true,
                     hitKey = s.foeHit, attackKey = s.foeAtk, cheerKey = s.foeCheer, fainted = s.foeDown, shiny = bout.foeShiny,
+                    power = s.foePower, hurt = s.foeHurt, windKey = s.foeWind,
+                    tremble = s.foeStatus == Status.PARALYZE, sleepy = s.foeStatus == Status.SLEEP, woozy = s.foeStatus == Status.DAZE,
+                    tint = statusTint(s.foeStatus) ?: if (!bout.befriends && s.rage > 0.55f) Color(0xFFFF2040).copy(alpha = ((s.rage - 0.55f) / 0.45f).coerceIn(0f, 1f)) else Color.Unspecified,
                 )
+                StatusOverlay(s.foeStatus, Modifier.fillMaxSize())
                 Emote(s.foeEmote, Modifier.align(Alignment.TopStart))
+                Shout(s.foeShout, false, Modifier.align(Alignment.CenterStart).offset(x = (-36).dp, y = (-10).dp))
             }
-            // Your partner.
+            // Your partner, its charge-up aura and its status.
             Box(
                 Modifier
-                    .offset { IntOffset((geo.meX + s.meIn.value * w * 0.7f).roundToInt(), geo.meY.roundToInt()) }
+                    .offset {
+                        IntOffset(
+                            (geo.meX + s.meIn.value * w * 0.7f - s.meKnock.value * meBox * 0.3f).roundToInt(),
+                            (geo.meY + s.meKnock.value * meBox * 0.05f).roundToInt(),
+                        )
+                    }
                     .size(with(androidx.compose.ui.platform.LocalDensity.current) { meBox.toDp() }),
             ) {
+                Aura(bout.me.first.element.main, s.meGlow.value, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.2f; scaleY = 1.2f })
                 CreatureView(
                     bout.me.first, Modifier.fillMaxSize(), stage = bout.me.second,
                     hitKey = s.meHit, attackKey = s.meAtk, cheerKey = s.meCheer, fainted = s.meDown,
+                    power = s.mePower, hurt = s.meHurt, windKey = s.meWind,
+                    tremble = s.meStatus == Status.PARALYZE, sleepy = s.meStatus == Status.SLEEP, woozy = s.meStatus == Status.DAZE,
+                    tint = statusTint(s.meStatus) ?: Color.Unspecified,
                 )
+                StatusOverlay(s.meStatus, Modifier.fillMaxSize())
                 Emote(s.meEmote, Modifier.align(Alignment.TopEnd))
+                Shout(s.meShout, true, Modifier.align(Alignment.TopStart).offset(x = 4.dp, y = (-14).dp))
             }
             // Nameplates.
             Plate(
-                foe.name, bout.foeTitle.ifEmpty { foe.element.emoji + " " + foe.element.label }, s.shownFoe, bout.foeMax, null,
+                foe.name, bout.foeTitle.ifEmpty { foe.element.emoji + " " + foe.element.label }, s.shownFoe, bout.foeMax, null, s.foeStatus,
                 Modifier
                     .align(Alignment.TopStart)
                     .padding(8.dp)
@@ -505,7 +833,7 @@ fun BattleStage(bout: Bout, modifier: Modifier = Modifier, height: Dp = 220.dp) 
                     .fillMaxWidth(0.47f),
             )
             Plate(
-                meName, "Lv ${dev.shugyo.data.Stats.level(Prefs.current.xp)}", s.shownMe, bout.myMax, s.shownSp,
+                meName, "Lv ${dev.shugyo.data.Stats.level(Prefs.current.xp)}", s.shownMe, bout.myMax, s.shownSp, s.meStatus,
                 Modifier
                     .align(Alignment.BottomEnd)
                     .padding(end = 8.dp, bottom = 60.dp)
@@ -523,6 +851,19 @@ fun BattleStage(bout: Bout, modifier: Modifier = Modifier, height: Dp = 220.dp) 
                     .graphicsLayer { alpha = s.flash.value }
                     .background(s.flashColor.copy(alpha = 0.7f)),
             )
+            // Low HP: the edges pulse red.
+            if (!s.meDown && s.shownMe > 0 && s.shownMe * 4 <= bout.myMax) {
+                val beat by androidx.compose.animation.core.rememberInfiniteTransition(label = "danger").animateFloat(
+                    0.15f, 0.5f, androidx.compose.animation.core.infiniteRepeatable(tween(520), androidx.compose.animation.core.RepeatMode.Reverse), label = "beat",
+                )
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .drawBehind {
+                            drawRect(Brush.radialGradient(listOf(Color.Transparent, Color(0xFFFF1E3C).copy(alpha = beat)), center, size.maxDimension * 0.62f))
+                        },
+                )
+            }
             TextBox(
                 s, meName, foe.name, bout.me.first.element.dark, foe.element.dark,
                 Modifier
@@ -615,6 +956,13 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
     val set = Lines.foe.getValue(b.kind)
     fun now() = SystemClock.uptimeMillis()
     suspend fun wait(ms: Long) = delay(if (lively) ms else ms / 3)
+    // Snap the last move's motion back into place.
+    zoom.snapTo(1f)
+    meKnock.snapTo(0f)
+    foeKnock.snapTo(0f)
+    meGlow.snapTo(0f)
+    shakeY.snapTo(0f)
+    if (act !is Act.Line && act !is Act.Charge) dark.snapTo(0f)
 
     when (act) {
         is Act.Intro -> {
@@ -638,26 +986,39 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
                     foeIn.animateTo(0f, spring(dampingRatio = 0.6f, stiffness = 260f))
                 }
             }
+            meStatus = b.meStatus
+            foeStatus = b.foeStatus
             say(Who.SYS, Lines.fill(set.intro, foeName, ""))
+            if (!b.befriends && b.foeHp > 0) roar(0.85f)
             wait(1100)
-            emote(false, "❗")
+            emote(false, if (b.befriends) "❗" else "😠")
             foeCheer++
+            if (!b.befriends) shout(false, Lines.foeCry.random())
             say(Who.FOE, set.boast.random())
+            launch { dark.animateTo(0f, tween(800)) }
             wait(2000)
-            emote(true, "💢")
-            wait(600)
+            emote(true, "😤")
+            meWind++
+            shout(true, listOf("Bring it!", "I'm ready!", "Let's go!", "いくぞ！").random())
+            wait(700)
             say(Who.SYS, "What will $meName do? Answer to attack!")
         }
 
         is Act.Hit -> {
             shownSp = act.spFrom
-            shownMe = act.me
+            shownMe = act.meBefore
+            meStatus = act.meStBefore
+            foeStatus = act.foeStBefore
             if (act.foeFrom == 0) {
                 // Already beaten: bonus points.
                 foeDown = true
                 shownFoe = 0
+                shownMe = act.me
+                shownSp = act.spTo
+                meStatus = act.meSt
                 meCheer++
                 emote(true, "✨")
+                shout(true, Lines.cheer.random())
                 say(Who.ME, listOf("Bonus points!", "Grade going up!", "まだまだ！ (Still going!)").random())
                 return@coroutineScope
             }
@@ -669,59 +1030,135 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
                 say(Who.ME, Lines.back.random())
                 wait(700)
             }
+            if (act.woke) {
+                meStatus = Status.NONE
+                Sound.play(Sound.Fx.CURE, 0.7f)
+                emote(true, "❗")
+                meCheer++
+                say(Who.SYS, "$meName woke up!")
+                wait(800)
+            }
             val from = g.me
             val to = g.foe
+            val e = b.me.first.element
+            // Wind up: a crouch, the aura flares, a battle cry.
+            meWind++
+            launch { meGlow.animateTo(1f, tween(220)) }
+            emote(true, if (act.special || act.level >= 2) "🔥" else "😤")
             if (act.special) {
-                emote(true, "❗")
                 say(Who.ME, Lines.special.random())
-                wait(500)
+                shout(true, Lines.bigCry.random())
+                Sound.play(Sound.Fx.CHARGE)
+                wait(600)
                 val name = Lines.specialMove(b.me.second)
                 if (lively) cut = now() to name
                 Sound.play(Sound.Fx.SPECIAL)
                 say(Who.SYS, "$meName unleashed $name!")
                 wait(1400)
+                mePower = 2.2f
+                Sound.play(Sound.Fx.WHOOSH)
                 meAtk++
+                launch { meGlow.animateTo(0f, tween(450)) }
+                shots.add(Shot(K.LINES, to, to, Color.White, now(), 800, 0))
                 repeat(3) { r ->
-                    volley(b.me.first.element, from, to, now() + r * 200L, g.px).let { shots.addAll(it.first) }
+                    volley(e, from, to, now() + r * 200L, g.px).let { shots.addAll(it.first) }
                 }
-                shots.add(Shot(K.BEAM, from, to, b.me.first.element.main, now() + 350, 460, 0))
+                shots.add(Shot(K.BEAM, from, to, e.main, now() + 350, 460, 0))
                 wait(900)
             } else {
+                shout(true, if (act.level >= 2) Lines.bigCry.random() else Lines.cry.random())
                 say(Who.SYS, "$meName used ${Lines.move(b.me.first)}!")
+                wait(240)
+                mePower = 1.3f + act.level * 0.35f
+                Sound.play(Sound.Fx.WHOOSH, 0.7f)
                 meAtk++
-                wait(150)
-                val (v, travel) = volley(b.me.first.element, from, to, now(), g.px)
+                launch { meGlow.animateTo(0f, tween(300)) }
+                if (act.level >= 2) shots.add(Shot(K.LINES, to, to, Color.White, now(), 600, 0))
+                val (v, travel) = volley(e, from, to, now(), g.px)
                 shots.addAll(v)
-                wait(travel.toLong())
+                if (act.level >= 1) shots.addAll(volley(e, from, to, now() + 120, g.px).first)
+                wait(travel.toLong() + if (act.level >= 1) 60 else 0)
             }
-            // Impact.
-            val e = b.me.first.element
+            // Impact: the foe is rocked back, the stage punches in, sparks fly.
+            foeHurt = 1.2f + act.level * 0.45f
+            foeHit++
             shots.add(Shot(K.RING, to, to, e.main, now(), 440, act.level))
             shots.add(Shot(K.BURST, to, to, e.main, now(), 520, act.level))
+            shots.add(Shot(K.SPARKS, to, to, e.main, now(), 520, act.level))
+            if (act.level >= 2) shots.add(Shot(K.CROSS, to, to, Color.White, now(), 380, 0))
             if (e == Element.EMBER) shots.add(Shot(K.FLAME, to, to, e.main, now(), 800, 0))
-            foeHit++
+            Sound.play(Sound.Fx.SMASH, (0.55f + act.level * 0.15f).coerceAtMost(1f))
             Sound.play(if (act.level >= 2) Sound.Fx.CRIT else Sound.Fx.HIT)
             shownFoe = act.foeTo
             shownSp = act.spTo
-            emote(false, if (act.level >= 2) "💀" else "💢")
-            float(act.label, if (act.level > 0) Gold else Color.White, Offset(to.x, to.y - 30 * g.px), act.level > 0)
+            launch { punch(act.level) }
+            launch { knock(false, 0.45f + act.level * 0.25f) }
             launch { flashOnce(Color.White) }
-            launch { shakeOnce(act.level >= 2) }
+            launch { shakeOnce(act.level >= 1, act.level >= 2) }
+            emote(false, if (act.level >= 2) "😵" else "😖")
+            shout(false, Lines.foeOw.random())
+            float(act.label, if (act.level > 0) Gold else Color.White, Offset(to.x, to.y - 30 * g.px), true)
+            float(Lines.bang.random(), Color(0xFFFFE14D), Offset(to.x - 40 * g.px, to.y - 70 * g.px), comic = true)
+            if (act.combo >= 2) float("${act.combo} HIT COMBO!", Color(0xFF7FE0FF), Offset(from.x + 30 * g.px, from.y - 78 * g.px), true)
+            rage = (1f - act.foeTo.toFloat() / b.foeMax).coerceIn(0f, 1f)
             when (act.level) {
                 3 -> {
-                    float("SPECIAL!", Gold, Offset(to.x - 10 * g.px, to.y - 70 * g.px), true)
+                    float("SPECIAL!", Gold, Offset(to.x - 10 * g.px, to.y - 100 * g.px), true)
                     say(Who.SYS, "It's devastating!")
                 }
                 2 -> {
-                    float("CRITICAL!", Gold, Offset(to.x - 10 * g.px, to.y - 70 * g.px), true)
+                    float("CRITICAL!", Gold, Offset(to.x - 10 * g.px, to.y - 100 * g.px), true)
                     say(Who.SYS, "A critical hit!")
                 }
                 1 -> {
-                    float("SUPER!", Color(0xFFFFD84D), Offset(to.x - 10 * g.px, to.y - 70 * g.px), true)
+                    float("SUPER!", Color(0xFFFFD84D), Offset(to.x - 10 * g.px, to.y - 100 * g.px), true)
                     say(Who.SYS, "It's super effective!")
                 }
             }
-            wait(if (act.level > 0) 1000 else 700)
+            wait(if (act.level > 0) 1000 else 750)
+            meCheer++
+            if (Random.nextBoolean()) shout(true, Lines.cheer.random())
+            // How statuses played into it.
+            if (act.confused) {
+                meHurt = 0.8f
+                meHit++
+                shownSp = act.spTo
+                Sound.play(Sound.Fx.DIZZY)
+                emote(true, "💫")
+                say(Who.SYS, "…but $meName is dazed and hurt itself! The special meter dipped.")
+                wait(1100)
+            }
+            if (act.spBlocked && act.meStBefore == Status.PARALYZE) {
+                Sound.play(Sound.Fx.ZAP, 0.7f)
+                emote(true, "⚡")
+                say(Who.SYS, "$meName is paralyzed! The special meter can't charge!")
+                wait(1100)
+            }
+            if (act.open) {
+                float("SP ×2", Color(0xFFB46CFF), Offset(from.x + 30 * g.px, from.y - 46 * g.px), true)
+                say(Who.SYS, "$foeName is open! The special meter charges double!")
+                wait(900)
+            }
+            if (act.inflict != Status.NONE) afflict(false, act.inflict, foeName, g, lively)
+            shownMe = act.me
+            if (act.chip > 0) {
+                meHurt = 0.6f
+                meHit++
+                Sound.play(if (act.meStBefore == Status.BURN) Sound.Fx.BURN else Sound.Fx.POISON, 0.7f)
+                float("−${act.chip}", act.meStBefore.color, Offset(from.x, from.y - 30 * g.px))
+                say(Who.SYS, "$meName is hurt by its ${act.meStBefore.noun}!")
+                wait(1000)
+            }
+            if (act.cured != Status.NONE) {
+                meStatus = Status.NONE
+                Sound.play(Sound.Fx.CURE)
+                meCheer++
+                emote(true, "✨")
+                say(Who.SYS, "$meName shook off the ${act.cured.noun}!")
+                wait(1000)
+            }
+            meStatus = act.meSt
+            foeStatus = act.foeSt
             if (act.foeTo == 0 && b.befriends) {
                 // Befriended, not beaten.
                 emote(false, "❤️")
@@ -735,70 +1172,191 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
                 return@coroutineScope
             }
             if (act.foeTo == 0) {
+                shout(false, listOf("Nooo…!", "Impossible…!", "Gah…!").random())
                 say(Who.FOE, set.ko.random())
                 emote(false, "💫")
                 wait(1000)
                 foeDown = true
+                rage = 0f
                 Sound.play(Sound.Fx.KO)
+                launch { shakeOnce(true) }
                 say(Who.SYS, "$foeName fainted!")
                 wait(1000)
                 Sound.play(Sound.Fx.WIN)
                 meCheer++
-                emote(true, "✨")
+                emote(true, "🎉")
+                shout(true, Lines.cheer.random())
                 say(Who.ME, Lines.win.random())
+                wait(500)
+                meCheer++
                 return@coroutineScope
             }
+            // The foe glares back.
             val low = act.foeTo * 10 <= b.foeMax * 3
             val line = if (act.term.isNotBlank() && Random.nextInt(3) > 0) set.hurtTerm.random() else if (low) set.low.random() else set.hurt.random()
             say(Who.FOE, Lines.fill(line, foeName, act.term))
-            if (low) emote(false, "💦")
-            wait(500)
-            meCheer++
-            emote(true, "✨")
-            wait(1100)
+            emote(false, if (low) "💦" else "😠")
+            if (!b.befriends) foeWind++
+            wait(700)
             if (Random.nextInt(10) < 4) say(Who.ME, Lines.brag.random())
         }
 
         is Act.Miss -> {
             shownFoe = act.foe
             foeDown = act.foe == 0
-            shownSp = act.sp
+            shownSp = act.spFrom
             shownMe = act.meFrom
             meDown = act.meFrom == 0
+            meStatus = act.meStBefore
+            foeStatus = act.foeStBefore
             val from = g.foe
             val to = g.me
-            say(Who.SYS, "$foeName used ${b.foe.element.move}!")
-            emote(false, "💢")
+            // The foe's own status may stop it.
+            when (act.turn) {
+                FoeTurn.STUCK -> {
+                    Sound.play(Sound.Fx.ZAP)
+                    foeHurt = 0.5f
+                    foeHit++
+                    emote(false, "😣")
+                    shout(false, "Ngh…!")
+                    say(Who.SYS, "$foeName is paralyzed! It can't move!")
+                    wait(1300)
+                    foeStatus = act.foeSt
+                    shownSp = act.sp
+                    emote(true, "😅")
+                    say(Who.ME, listOf("Phew! Saved by the paralysis!", "Close one…", "助かった！ (Saved!)").random())
+                    return@coroutineScope
+                }
+                FoeTurn.ASLEEP -> {
+                    Sound.play(Sound.Fx.SLEEP)
+                    emote(false, "💤")
+                    say(Who.SYS, "$foeName is fast asleep…")
+                    wait(1300)
+                    foeStatus = act.foeSt
+                    shownSp = act.sp
+                    foeCheer++
+                    emote(false, "💢")
+                    shout(false, "Hm?! GRR!")
+                    say(Who.SYS, "$foeName woke up, and it's angry!")
+                    rage = (rage + 0.15f).coerceAtMost(1f)
+                    return@coroutineScope
+                }
+                FoeTurn.SELF_HIT -> {
+                    Sound.play(Sound.Fx.DIZZY)
+                    say(Who.SYS, "$foeName is dazed…")
+                    emote(false, "💫")
+                    wait(800)
+                    foeHurt = 1.2f
+                    foeHit++
+                    Sound.play(Sound.Fx.HURT)
+                    launch { knock(false, 0.4f) }
+                    shout(false, Lines.foeOw.random())
+                    say(Who.SYS, "It hurt itself in its confusion!")
+                    wait(1000)
+                    foeStatus = act.foeSt
+                    shownSp = act.sp
+                    return@coroutineScope
+                }
+                FoeTurn.ATTACK -> {}
+            }
+            // The foe winds up, roars and strikes.
+            foeWind++
+            emote(false, if (act.heavy) "😈" else "💢")
+            shout(false, Lines.foeCry.random())
+            if (act.heavy) {
+                Sound.play(Sound.Fx.ROAR, 0.7f)
+                launch { dark.animateTo(0.8f, tween(220)) }
+            }
+            say(
+                Who.SYS,
+                "$foeName used ${b.foe.element.move}!" + when {
+                    act.misses >= 3 -> " It's merciless!"
+                    act.misses == 2 -> " It smells weakness!"
+                    else -> ""
+                },
+            )
+            wait(if (act.heavy) 420 else 260)
+            foePower = if (act.heavy) 1.9f else 1.4f
+            Sound.play(Sound.Fx.WHOOSH, 0.6f)
             foeAtk++
-            wait(150)
             val (v, travel) = volley(b.foe.element, from, to, now(), g.px)
             shots.addAll(v)
-            wait(travel.toLong())
+            if (act.heavy) shots.addAll(volley(b.foe.element, from, to, now() + 110, g.px).first)
+            wait(travel.toLong() + if (act.heavy) 60 else 0)
+            // Impact: your partner is knocked back hard.
             shots.add(Shot(K.RING, to, to, b.foe.element.main, now(), 440, 0))
             shots.add(Shot(K.SLASH, to, to, Color(0xFFFF8AA0), now(), 420, 0))
+            shots.add(Shot(K.SPARKS, to, to, Color(0xFFFF4D6D), now(), 520, if (act.heavy) 2 else 1))
+            if (act.heavy) shots.add(Shot(K.CROSS, to, to, Color(0xFFFF6B81), now(), 380, 0))
+            meHurt = if (act.heavy) 2f else 1.5f
             meHit++
+            Sound.play(Sound.Fx.SMASH, if (act.heavy) 0.95f else 0.65f)
             Sound.play(Sound.Fx.HURT)
             shownMe = act.meTo
-            float(act.label, Color(0xFFFF8AA0), Offset(to.x, to.y - 30 * g.px))
+            launch { punch(if (act.heavy) 2 else 1) }
+            launch { knock(true, if (act.heavy) 1f else 0.6f) }
             launch { flashOnce(Color(0xFFFF3D5E)) }
-            launch { shakeOnce(false) }
-            wait(700)
+            launch { shakeOnce(true, act.heavy) }
+            if (act.heavy) launch {
+                delay(500)
+                dark.animateTo(0f, tween(500))
+            }
+            emote(true, if (act.heavy) "😵" else "😖")
+            shout(true, Lines.ow.random())
+            if (act.label.isNotEmpty()) float(act.label, Color(0xFFFF6B81), Offset(to.x, to.y - 30 * g.px), true)
+            if (act.heavy) float(listOf("OUCH!", "CRUNCH!", "WHAM!").random(), Color(0xFFFF5A5A), Offset(to.x - 20 * g.px, to.y - 72 * g.px), comic = true)
+            wait(850)
+            // What made it worse (or softer).
+            if (act.sleepHit) {
+                say(Who.SYS, "$meName was defenseless in its sleep! Double damage!")
+                wait(1000)
+            }
+            if (act.dazedHit) {
+                Sound.play(Sound.Fx.DIZZY, 0.7f)
+                say(Who.SYS, "$meName is dazed and hurt itself too!")
+                wait(1000)
+            }
+            if (act.weakened) {
+                say(Who.SYS, "$foeName's ${act.foeStBefore.noun} weakened its attack!")
+                wait(900)
+            }
+            if (act.drained) {
+                shownSp = act.sp
+                Sound.play(if (act.meStBefore == Status.BURN) Sound.Fx.BURN else Sound.Fx.POISON, 0.6f)
+                say(Who.SYS, "The ${act.meStBefore.noun} drained $meName's special meter!")
+                wait(1000)
+            }
+            shownSp = act.sp
+            if (act.inflict != Status.NONE) afflict(true, act.inflict, meName, g, lively)
+            meStatus = act.meSt
+            foeStatus = act.foeSt
+            // The foe gloats.
+            foeCheer++
+            Sound.play(Sound.Fx.LAUGH, 0.7f)
+            shout(false, Lines.foeLaugh.random())
+            emote(false, listOf("😈", "😏", "😤").random())
+            rage = (rage + 0.1f).coerceAtMost(1f)
             val taunt = if (act.term.isNotBlank() && Random.nextBoolean()) set.tauntTerm.random() else set.taunt.random()
             say(Who.FOE, Lines.fill(taunt, foeName, act.term))
+            wait(500)
             foeCheer++
-            wait(1100)
+            wait(800)
             when {
                 act.meTo == 0 -> {
                     meDown = true
+                    meStatus = Status.NONE
                     Sound.play(Sound.Fx.KO, 0.8f)
                     emote(true, "💫")
                     say(Who.SYS, "$meName fainted!")
                 }
                 act.meTo * 10 <= b.myMax * 3 -> {
-                    emote(true, "💦")
+                    emote(true, "😰")
                     say(Who.ME, Lines.worried.random())
                 }
-                Random.nextBoolean() -> say(Who.ME, Lines.hurt.random())
+                Random.nextBoolean() -> {
+                    emote(true, "😣")
+                    say(Who.ME, Lines.hurt.random())
+                }
             }
         }
 
@@ -812,10 +1370,15 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
                 foeIn.snapTo(1f)
                 launch { foeIn.animateTo(0f, spring(dampingRatio = 0.6f, stiffness = 260f)) }
             }
+            foeStatus = Status.NONE
+            rage = 0f
             say(Who.SYS, act.line.ifEmpty { Lines.fill(set.intro, foeName, "") })
+            if (!b.befriends) roar(0.6f)
             wait(900)
-            emote(false, "❗")
+            emote(false, if (b.befriends) "❗" else "😠")
             foeCheer++
+            if (!b.befriends) shout(false, Lines.foeCry.random())
+            launch { dark.animateTo(0f, tween(700)) }
             if (act.line.isEmpty()) say(Who.FOE, set.boast.random())
         }
 
@@ -824,6 +1387,7 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
             shownSp = act.sp
             meDown = false
             shownMe = act.me
+            meStatus = Status.NONE
             meCheer++
             Sound.play(Sound.Fx.COIN)
             emote(true, "❤️")
@@ -834,9 +1398,12 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
             shownFoe = act.foe
             shownSp = act.sp
             shownMe = act.me
+            foeWind++
+            shout(false, Lines.foeCry.random())
             say(Who.SYS, "$foeName used ${b.foe.element.move}!")
+            wait(260)
+            foePower = 1.4f
             foeAtk++
-            wait(150)
             val (v, travel) = volley(b.foe.element, g.foe, g.me, now(), g.px)
             shots.addAll(v)
             wait(travel.toLong())
@@ -869,9 +1436,73 @@ private suspend fun StageState.flashOnce(c: Color) {
     flash.animateTo(0f, tween(160))
 }
 
-private suspend fun StageState.shakeOnce(big: Boolean) {
-    val a = if (big) 1.2f else 0.6f
-    for (v in listOf(1f, -0.85f, 0.65f, -0.45f, 0.25f, 0f)) shakeX.animateTo(v * a, tween(45))
+private suspend fun StageState.shakeOnce(big: Boolean, huge: Boolean = false) = coroutineScope {
+    val a = if (huge) 1.8f else if (big) 1.2f else 0.6f
+    launch { for (v in listOf(1f, -0.85f, 0.65f, -0.45f, 0.25f, 0f)) shakeX.animateTo(v * a, tween(if (huge) 40 else 45)) }
+    if (big) launch { for (v in listOf(-0.7f, 0.6f, -0.4f, 0.25f, 0f)) shakeY.animateTo(v * a, tween(50)) }
+}
+
+/** The stage punches in on an impact, then settles. */
+private suspend fun StageState.punch(level: Int) {
+    zoom.snapTo(1f + 0.022f * (level + 1))
+    zoom.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 420f))
+}
+
+/** A fighter is knocked back ([amount] of its box), then springs back. */
+private suspend fun StageState.knock(me: Boolean, amount: Float) {
+    val a = if (me) meKnock else foeKnock
+    a.animateTo(amount, tween(70))
+    a.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 260f))
+}
+
+/** The foe roars: the stage darkens, it crouches, everything shakes. */
+private suspend fun StageState.roar(dim: Float) = coroutineScope {
+    launch { dark.animateTo(dim, tween(300)) }
+    Sound.play(Sound.Fx.ROAR, 0.8f)
+    foeWind++
+    launch { shakeOnce(true) }
+    rage = maxOf(rage, 0.3f)
+}
+
+/** A status lands on a fighter: a burst in its color, its sound, a line saying what it does. */
+private suspend fun StageState.afflict(onMe: Boolean, st: Status, name: String, g: Geo, lively: Boolean) {
+    val at = if (onMe) g.me else g.foe
+    val t = SystemClock.uptimeMillis()
+    shots.add(Shot(K.BURST, at, at, st.color, t, 600, 2))
+    shots.add(Shot(K.RING, at, at, st.color, t, 520, 1))
+    shots.add(Shot(K.SPARKS, at, at, st.color, t, 560, 1))
+    Sound.play(
+        when (st) {
+            Status.POISON -> Sound.Fx.POISON
+            Status.PARALYZE -> Sound.Fx.ZAP
+            Status.SLEEP -> Sound.Fx.SLEEP
+            Status.DAZE -> Sound.Fx.DIZZY
+            Status.BURN -> Sound.Fx.BURN
+            Status.NONE -> Sound.Fx.HIT
+        },
+    )
+    if (onMe) {
+        meStatus = st
+        meHurt = 0.6f
+        meHit++
+    } else {
+        foeStatus = st
+        foeHurt = 0.6f
+        foeHit++
+    }
+    emote(onMe, st.emoji)
+    val what = if (onMe) {
+        when (st) {
+            Status.PARALYZE -> "Its special meter can't charge!"
+            Status.SLEEP -> "Answer right to wake it!"
+            Status.DAZE -> "It may hurt itself!"
+            else -> "It saps the special meter!"
+        }
+    } else {
+        "It's open: your hits charge double!"
+    }
+    say(Who.SYS, "$name ${st.word}! $what")
+    delay(if (lively) 1300 else 450)
 }
 
 /** A move's projectiles for an element, from [f] to [t], and how long until they land. */
@@ -1053,6 +1684,45 @@ private fun DrawScope.drawShot(s: Shot, k: Float) {
             val c = if (i % 2 == 0) Color(0xFFFFD166) else s.c
             drawCircle(c, 5 * d * (1 - k), Offset(x, t.y - rise), alpha = 1 - k)
         }
+        K.SPARKS -> {
+            // Streaks flying out of the impact (more for a stronger hit).
+            val n = 10 + s.seed.coerceIn(0, 3) * 5
+            val e = 1 - (1 - k) * (1 - k)
+            for (i in 0 until n) {
+                val ang = r.nextFloat() * 6.283f
+                val reach = (38 + r.nextFloat() * (60 + s.seed * 18)) * d
+                val dx = cos(ang)
+                val dy = sin(ang)
+                val p1 = Offset(t.x + dx * reach * e, t.y + dy * reach * e)
+                val p0 = Offset(t.x + dx * reach * e * 0.55f, t.y + dy * reach * e * 0.55f)
+                drawLine(if (i % 3 == 0) Color.White else s.c, p0, p1, (3.2f - 2.2f * k) * d, cap = StrokeCap.Round, alpha = 1 - k)
+            }
+        }
+        K.LINES -> {
+            // Speed lines rushing in on the target.
+            val far = size.maxDimension
+            for (i in 0 until 28) {
+                val ang = i * 6.283f / 28 + r.nextFloat() * 0.12f
+                val dx = cos(ang)
+                val dy = sin(ang)
+                val inner = (70 + r.nextFloat() * 50) * d * (1.3f - k * 0.5f)
+                drawLine(
+                    Color.White, Offset(t.x + dx * far, t.y + dy * far), Offset(t.x + dx * inner, t.y + dy * inner),
+                    (1.2f + r.nextFloat() * 2.6f) * d, alpha = 0.5f * (if (k < 0.15f) k / 0.15f else 1 - k),
+                )
+            }
+        }
+        K.CROSS -> {
+            // Two slashes crossing on the target.
+            val len = 70 * d * (0.4f + k * 0.8f)
+            val a = 1 - k
+            for (sign in listOf(1f, -1f)) {
+                val dx = 0.7071f * len
+                val dy = 0.7071f * len * sign
+                drawLine(s.c, Offset(t.x - dx, t.y - dy), Offset(t.x + dx, t.y + dy), 9 * d * a, cap = StrokeCap.Round, alpha = 0.55f * a)
+                drawLine(Color.White, Offset(t.x - dx, t.y - dy), Offset(t.x + dx, t.y + dy), 4 * d * a, cap = StrokeCap.Round, alpha = a)
+            }
+        }
     }
 }
 
@@ -1075,7 +1745,7 @@ private fun fsp(v: Float) = (v / androidx.compose.ui.platform.LocalDensity.curre
 
 /** A Pokémon-style nameplate: name, a label, HP with a pale bar that drains behind it, and the special meter. */
 @Composable
-private fun Plate(name: String, sub: String, hp: Int, max: Int, sp: Int?, modifier: Modifier, square: Boolean = false) {
+private fun Plate(name: String, sub: String, hp: Int, max: Int, sp: Int?, status: Status, modifier: Modifier, square: Boolean = false) {
     val f = (hp.toFloat() / max.coerceAtLeast(1)).coerceIn(0f, 1f)
     val bar by animateFloatAsState(f, tween(350), label = "hp")
     val ghost by animateFloatAsState(f, tween(900, delayMillis = 450), label = "ghost")
@@ -1094,10 +1764,16 @@ private fun Plate(name: String, sub: String, hp: Int, max: Int, sp: Int?, modifi
             .padding(horizontal = 8.dp, vertical = 4.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                name, color = PlateInk, fontWeight = FontWeight.Black, fontSize = fsp(13f), lineHeight = fsp(15f),
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-            )
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    name, color = PlateInk, fontWeight = FontWeight.Black, fontSize = fsp(13f), lineHeight = fsp(15f),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                )
+                if (status != Status.NONE) {
+                    Spacer(Modifier.width(3.dp))
+                    StatusBadge(status)
+                }
+            }
             Spacer(Modifier.width(4.dp))
             Text(
                 sub, color = Color(0xFF6B4E55), fontWeight = FontWeight.Bold, fontSize = fsp(10f), lineHeight = fsp(12f),
@@ -1266,6 +1942,29 @@ private fun FloatUp(t: FloatText, s: StageState) {
     }
     val v = a.value
     val half = with(androidx.compose.ui.platform.LocalDensity.current) { 40.dp.toPx() }
+    if (t.comic) {
+        val tilt = remember(t.id) { Random.nextInt(-14, 14).toFloat() }
+        Box(
+            Modifier
+                .zIndex(4f)
+                .offset { IntOffset((t.at.x - half).roundToInt(), (t.at.y - half / 2).roundToInt()) }
+                .graphicsLayer {
+                    val sc = if (v < 0.12f) 0.3f + v / 0.12f * 1.1f else if (v < 0.22f) 1.4f - (v - 0.12f) / 0.1f * 0.3f else 1.1f
+                    scaleX = sc
+                    scaleY = sc
+                    rotationZ = tilt
+                    translationY = -v * 18.dp.toPx()
+                    alpha = if (v > 0.75f) 1 - (v - 0.75f) / 0.25f else 1f
+                },
+        ) {
+            Text(
+                t.text, color = Color(0xFF2A0A12), fontWeight = FontWeight.Black, fontSize = 26.sp,
+                style = TextStyle(drawStyle = Stroke(width = 9f, join = androidx.compose.ui.graphics.StrokeJoin.Round)),
+            )
+            Text(t.text, color = t.color, fontWeight = FontWeight.Black, fontSize = 26.sp)
+        }
+        return
+    }
     Text(
         t.text, color = t.color, fontWeight = FontWeight.Black, fontSize = if (t.big) 22.sp else 26.sp,
         style = TextStyle(shadow = Shadow(Color(0xCC000000), Offset(0f, 4f), 6f)),

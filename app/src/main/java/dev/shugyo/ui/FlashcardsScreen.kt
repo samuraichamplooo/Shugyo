@@ -323,7 +323,7 @@ fun FlashcardsScreen(deckId: String, all: Boolean, starredOnly: Boolean) {
                             dev.shugyo.data.Bag.note(dev.shugyo.data.Bag.Ev.CARD)
                             val term = if (cardId.startsWith("t:")) deck.term(cardId.removePrefix("t:"))?.term.orEmpty() else ""
                             if (g == Srs.Grade.AGAIN) {
-                                bout.miss((bout.myHp - 10).coerceAtLeast(0), "−10", term)
+                                bout.wrong(term)
                             } else {
                                 val was = bout.foeHp
                                 val now = bondHp(next.box, ending = true)

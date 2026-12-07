@@ -237,9 +237,9 @@ private fun MusicPicker(selected: String) {
     DisposableEffect(Unit) { onDispose { dev.shugyo.game.Sound.stopPreview() } }
     Column(Modifier.padding(bottom = 6.dp)) {
         Text("Track", color = Paper)
-        Text("Each mode has its own, or pick one for every battle. Tap a track to hear a bit of it.", color = Faint, fontSize = 12.sp, lineHeight = 16.sp)
+        Text("Mix it up shuffles a new track about every minute (calmer ones for flashcards, the fiercest for boss exams). Or pin one. Tap a track to hear a bit of it.", color = Faint, fontSize = 12.sp, lineHeight = 16.sp)
         Spacer(Modifier.height(6.dp))
-        val options = listOf(Triple("", "Each mode its own", "Lessons, trials, quizzes, flashcards and exams each get a track")) + dev.shugyo.game.Sound.tracks
+        val options = listOf(Triple("", "🔀 Mix it up", "Shuffles tracks that fit each mode")) + dev.shugyo.game.Sound.tracks
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             options.forEach { (id, title, about) ->
                 val on = id == selected

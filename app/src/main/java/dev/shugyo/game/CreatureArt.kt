@@ -66,6 +66,20 @@ fun CreatureView(
     bob: Boolean = true,
     cheerKey: Int = 0,
     shiny: Boolean = false,
+    /** How hard it lunges when attacking (1 normal, 2 a special move). */
+    power: Float = 1f,
+    /** How hard a hit rocks it (1 normal). */
+    hurt: Float = 1f,
+    /** Each change: it crouches, winding up an attack (released by [attackKey]). */
+    windKey: Int = 0,
+    /** Paralyzed: it trembles. */
+    tremble: Boolean = false,
+    /** Asleep: eyes shut, slow and tilted. */
+    sleepy: Boolean = false,
+    /** Dazed: it wobbles. */
+    woozy: Boolean = false,
+    /** A pulsing color over it (poison, a burn, rage); Unspecified for none. */
+    tint: Color = Color.Unspecified,
 ) {
     val lively = bob && !silhouette && Motion.lively
     val life = if (lively) rememberLife(cheerKey, hitKey) else null
@@ -75,37 +89,68 @@ fun CreatureView(
     val lunge = remember { Animatable(0f) }
     val flash = remember { Animatable(0f) }
     val faint = remember { Animatable(0f) }
+    val wind = remember { Animatable(0f) }
+    val hurtNow = androidx.compose.runtime.rememberUpdatedState(hurt)
+    val powerNow = androidx.compose.runtime.rememberUpdatedState(power)
     LaunchedEffect(hitKey) {
         if (hitKey == 0) return@LaunchedEffect
         flash.snapTo(1f)
-        for (v in listOf(-1f, 1f, -0.7f, 0.7f, -0.3f, 0f)) shake.animateTo(v, tween(45))
+        val a = hurtNow.value.coerceIn(0.3f, 2.5f)
+        // A hard hit rocks it longer.
+        val steps = if (a > 1.4f) listOf(-1f, 1f, -0.85f, 0.85f, -0.6f, 0.6f, -0.35f, 0.2f, 0f) else listOf(-1f, 1f, -0.7f, 0.7f, -0.3f, 0f)
+        for (v in steps) shake.animateTo(v * a, tween(if (a > 1.4f) 40 else 45))
         flash.animateTo(0f, tween(250))
+    }
+    LaunchedEffect(windKey) {
+        if (windKey == 0) return@LaunchedEffect
+        wind.animateTo(1f, tween(200, easing = FastOutSlowInEasing))
+        // No attack came (a glower, a lean-in): straighten up again.
+        delay(650)
+        wind.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 300f))
     }
     LaunchedEffect(attackKey) {
         if (attackKey == 0) return@LaunchedEffect
-        lunge.animateTo(1f, tween(140))
-        lunge.animateTo(0f, tween(220))
+        launch { wind.animateTo(0f, tween(90)) }
+        val p = powerNow.value.coerceIn(0.5f, 2.5f)
+        lunge.animateTo(p, tween(if (p > 1.3f) 110 else 140))
+        if (p > 1.3f) delay(70)
+        lunge.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 380f))
     }
+    val dir = if (faceLeft) -1f else 1f
+    val tremor = if (tremble && lively) idle.animateFloat(-1f, 1f, infiniteRepeatable(tween(45, easing = LinearEasing), RepeatMode.Reverse), label = "tremor") else null
+    val wobble = if (woozy && lively) idle.animateFloat(-1f, 1f, infiniteRepeatable(tween(650), RepeatMode.Reverse), label = "wobble") else null
+    val tinted = tint != Color.Unspecified
     LaunchedEffect(fainted) { faint.animateTo(if (fainted) 1f else 0f, tween(500)) }
 
     Canvas(
         modifier.graphicsLayer {
-            if (shiny) compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+            if (shiny || tinted) compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
             val w = size.width
             val hop = life?.hop?.value ?: 0f
             val squash = life?.squash?.value ?: 0f
             val breathe = life?.breathe?.value ?: 0f
-            translationX = shake.value * w * 0.06f + lunge.value * w * 0.14f * (if (faceLeft) -1f else 1f)
-            translationY = (if (lift != null && !fainted) -lift.value * w * 0.025f else 0f) + faint.value * w * 0.12f - hop * w * 0.16f
-            rotationZ = faint.value * 80f * (if (faceLeft) -1f else 1f)
+            val wob = wobble?.value ?: 0f
+            val wv = wind.value
+            translationX = shake.value * w * 0.06f + lunge.value * w * 0.14f * dir - wv * w * 0.07f * dir +
+                (tremor?.value ?: 0f) * w * 0.016f + wob * w * 0.035f
+            translationY = (if (lift != null && !fainted) -lift.value * w * (if (sleepy) 0.012f else 0.025f) else 0f) +
+                faint.value * w * 0.12f - hop * w * 0.16f + wv * w * 0.03f
+            rotationZ = faint.value * 80f * dir + wob * 9f + (if (sleepy && !fainted) 9f * dir else 0f) - wv * 6f * dir
             alpha = 1f - faint.value * 0.6f
             transformOrigin = TransformOrigin(0.5f, 0.93f)
-            scaleY = 1f + breathe * 0.028f + hop * 0.07f - squash * 0.12f
-            scaleX = 1f - breathe * 0.012f - hop * 0.04f + squash * 0.1f
+            scaleY = 1f + breathe * 0.028f + hop * 0.07f - squash * 0.12f - wv * 0.13f
+            scaleX = 1f - breathe * 0.012f - hop * 0.04f + squash * 0.1f + wv * 0.09f
         },
     ) {
         val mirror = faceLeft
-        val pose = life?.pose()
+        val pose = life?.pose().let { p ->
+            // Asleep: eyes shut.
+            if (sleepy && !silhouette) {
+                Pose(blink = 1f, earL = p?.earL ?: 0f, earR = p?.earR ?: 0f, tail = (p?.tail ?: 0f) * 0.3f, wing = 0f, cloth = p?.cloth ?: 0f, glow = p?.glow ?: 0f)
+            } else {
+                p
+            }
+        }
         val partner = species.key.removePrefix("starter:").takeIf { species.key.startsWith("starter:") }?.toIntOrNull()
         val draw: DrawScope.() -> Unit = {
             if (partner != null && PartnerArt.has(partner)) {
@@ -118,6 +163,10 @@ fun CreatureView(
             withTransform({ scale(-1f, 1f, center) }) { draw() }
         } else {
             draw()
+        }
+        if (tinted && !silhouette) {
+            val pulse = lift?.value ?: 0.5f
+            drawRect(tint.copy(alpha = (0.22f + 0.2f * pulse) * tint.alpha), blendMode = androidx.compose.ui.graphics.BlendMode.SrcAtop)
         }
         if (shiny && !silhouette) {
             // Gold over the creature itself, and a few twinkles around it.
