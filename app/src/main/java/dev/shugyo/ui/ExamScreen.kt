@@ -81,7 +81,7 @@ private val ExamColor = Gold
 
 /** The dojo's master: the "elite trainer" you challenge in an exam. */
 private fun shihan(deck: Deck): Species =
-    Creatures.forKey(deck, "shihan", deck.objectives.firstOrNull()?.id.orEmpty()).let { it.copy(name = "Shihan " + it.name) }
+    Creatures.shihan(deck)
 
 private fun clock(seconds: Int): String {
     val s = seconds.coerceAtLeast(0)
@@ -228,6 +228,7 @@ fun ExamSetupScreen(deckId: String) {
                     color = Faint, fontSize = 13.sp,
                 )
             }
+            if (battle) item { PressureToggle() }
             item { SectionLabel("Length") }
             item {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -490,13 +491,23 @@ private fun BattleExam(s: ExamSession, left: Int, onHandIn: () -> Unit) {
     val locked = s.locked[i] == true
     val last = i >= s.items.size - 1
 
-    fun attack() {
-        if (picked.isEmpty() || locked) return
+    // Pressure mode: each question timed; the Shihan enrages at half HP and gives you less time.
+    val pressure = dev.shugyo.data.Prefs.settings.collectAsState().value.pressure
+    val seconds = if (pressure) Pressure.seconds(q.prompt, q.choices, false) else 0
+    val enraged = pressure && bout.foeHp * 2 <= bout.foeMax
+    var shownAt by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    LaunchedEffect(i) { shownAt = android.os.SystemClock.uptimeMillis() }
+    var late by remember(i) { mutableStateOf(false) }
+
+    fun attack(timedOut: Boolean = false) {
+        if ((picked.isEmpty() && !timedOut) || locked) return
         s.locked[i] = true
-        val ok = s.isRight(i)
+        val ok = !timedOut && s.isRight(i)
+        val swift = ok && Pressure.swift(android.os.SystemClock.uptimeMillis() - shownAt, (seconds * (if (enraged) 0.8f else 1f)).toInt())
+        if (swift) Fx.pop("⚡ Swift strike!", Gold, center = true)
         Fx.answer(ok, spark = false)
         val term = Store.deck(s.items[i].deckId)?.term(q.term)?.term.orEmpty()
-        if (ok) bout.hit(s.bossHp, "−10", term, strong = q.level >= 3) else bout.miss(s.partnerHp, "−10", term)
+        if (ok) bout.hit(s.bossHp, "−10", term, strong = q.level >= 3 || swift) else bout.miss(s.partnerHp, if (timedOut) "⏰ −10" else "−10", term)
     }
 
     Screen(
@@ -509,6 +520,16 @@ private fun BattleExam(s: ExamSession, left: Int, onHandIn: () -> Unit) {
         },
     ) {
         BattleStage(bout)
+        if (seconds > 0) {
+            androidx.compose.foundation.layout.Box(Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) {
+                PressureBar(i, seconds, locked, enraged) {
+                    late = true
+                    attack(timedOut = true)
+                }
+            }
+            if (late) Text("⏰ Too slow! The Shihan strikes.", color = Bad, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
+            else if (enraged && !locked) Text("😡 The Shihan is enraged: less time!", color = Bad, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp))
+        }
         Text(
             "${s.lockedRight}/${s.need} hits to pass" + if (Fx.combo >= 2) " · 🔥 ×${Fx.combo}" else "",
             color = Faint, fontSize = 12.sp,

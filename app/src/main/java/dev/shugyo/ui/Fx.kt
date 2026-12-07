@@ -224,6 +224,7 @@ object Fx {
             dev.shugyo.data.Bag.note(dev.shugyo.data.Bag.Ev.RIGHT)
             dev.shugyo.data.Bag.rightAnswer()
             if (combo == 5) dev.shugyo.data.Bag.note(dev.shugyo.data.Bag.Ev.STREAK5)
+            dev.shugyo.data.Goals.answer(true, combo)
             if (spark) burst(at, if (combo >= 5) Gold else Good, big = combo >= 5 && combo % 5 == 0)
             if (combo >= 3) pop(if (combo % 5 == 0) "🔥 $combo in a row!" else "🔥 ×$combo", Seal, center = true)
             say(if (combo >= 5) streakLines.random() else rightLines.random())
@@ -277,15 +278,18 @@ fun FxLayer() {
         }
     }
     LaunchedEffect(Unit) {
-        dev.shugyo.data.Stats.levelUps.collect { (from, to) ->
-            val evolves = Creatures.hasPartner() && Creatures.stage(to) > Creatures.stage(from)
-            if (evolves) {
-                Evolve.start(Creatures.stage(from), Creatures.stage(to))
-            } else {
+        dev.shugyo.data.Stats.levelUps.collect { (_, to) ->
+            // Evolving takes the level and the goals (see Goals.stage); otherwise it's a level up.
+            val before = dev.shugyo.data.Goals.current.shownStage
+            dev.shugyo.data.Goals.checkEvolution()
+            if (dev.shugyo.data.Goals.current.shownStage == before) {
                 dev.shugyo.game.Sound.play(dev.shugyo.game.Sound.Fx.LEVEL)
                 Fx.pop("⬆ Level $to!", Good, center = true)
             }
         }
+    }
+    LaunchedEffect(Unit) {
+        dev.shugyo.data.Goals.evolutions.collect { (from, to) -> Evolve.start(from, to) }
     }
     Box(Modifier.fillMaxSize()) {
         Canvas(Modifier.fillMaxSize()) {
@@ -386,7 +390,7 @@ fun BuddyBubble(modifier: Modifier = Modifier) {
         if (line == null || SystemClock.uptimeMillis() - line.first > 1500) return@LaunchedEffect
         shown = line
         last = line.second
-        delay(2300)
+        delay(3800)
         if (shown == line) shown = null
     }
     val k by animateFloatAsState(if (shown != null) 1f else 0f, spring(dampingRatio = 0.5f, stiffness = 500f), label = "bubble")
@@ -407,9 +411,22 @@ fun BuddyBubble(modifier: Modifier = Modifier) {
     ) {
         val ja = text.substringBefore('|')
         val en = text.substringAfter('|', "")
-        androidx.compose.foundation.layout.Column {
-            Text(ja, color = Ink, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-            if (en.isNotEmpty()) Text(en, color = Ink.copy(alpha = 0.68f), fontWeight = FontWeight.SemiBold, fontSize = 11.sp, lineHeight = 13.sp)
+        androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            androidx.compose.foundation.layout.Column(Modifier.weight(1f, fill = false)) {
+                Text(ja, color = Ink, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                if (en.isNotEmpty()) Text(en, color = Ink.copy(alpha = 0.68f), fontWeight = FontWeight.SemiBold, fontSize = 11.sp, lineHeight = 13.sp)
+            }
+            if (dev.shugyo.game.Speak.hasJapanese(ja)) {
+                // Hear how it's said.
+                Text(
+                    "🔊", fontSize = 15.sp,
+                    modifier = Modifier
+                        .padding(start = 6.dp)
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .clickable { dev.shugyo.game.Speak.say(ja) }
+                        .padding(4.dp),
+                )
+            }
         }
     }
 }

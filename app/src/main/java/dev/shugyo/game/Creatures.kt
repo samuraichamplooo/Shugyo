@@ -41,8 +41,16 @@ data class Species(
     val eyes: Int,      // 0 round, 1 determined, 2 happy, 3 sparkly
     val tail: Int,      // 0 none, 1 puff, 2 flame, 3 leaf, 4 fin
     val pattern: Int,   // 0 none, 1 spots, 2 stripes, 3 forehead mark
-    val mouth: Int,     // 0 smile, 1 fang, 2 open
+    val mouth: Int,     // 0 smile, 1 fang, 2 open, 3 jagged grin, 4 tusks
     val headband: Boolean = false,
+    /** Body type: the round blob, or one of [Forms] (serpent, bird, ghost, golem, beetle…). */
+    val form: Int = 0,
+    /** 0 none, 1 one horn, 2 twin horns, 3 antlers. */
+    val horns: Int = 0,
+    /** 0 none, 1 a sensei's headband, 2 a gatekeeper's sacred rope, 3 the Shihan's kabuto. */
+    val gear: Int = 0,
+    /** A color variant: 0 as is, 1 darker, 2 paler, 3 tinted with the accent. */
+    val tone: Int = 0,
 )
 
 /** A partner you can pick: three stages, each with its own name, and a signature move. */
@@ -60,11 +68,37 @@ object Creatures {
 
     fun species(key: String, name: String, element: Element): Species {
         val r = Random(hash(key))
+        val body = r.nextInt(4)
+        val ears = r.nextInt(6)
+        val eyes = r.nextInt(8)
+        val tail = r.nextInt(5)
+        val pattern = r.nextInt(4)
+        val mouth = r.nextInt(5)
+        val form = r.nextInt(Forms.COUNT)
+        val horns = if (r.nextInt(3) == 0) 1 + r.nextInt(3) else 0
+        val tone = r.nextInt(4)
         return Species(
             key, name, element,
-            body = r.nextInt(4), ears = r.nextInt(6), eyes = r.nextInt(4), tail = r.nextInt(5),
-            pattern = r.nextInt(4), mouth = r.nextInt(3),
+            body = body, ears = ears,
+            // The round blob draws only its own eyes and mouths.
+            eyes = if (form == Forms.BLOB) eyes % 4 else eyes, tail = tail, pattern = pattern,
+            mouth = if (form == Forms.BLOB) mouth % 3 else mouth,
+            form = form, horns = horns, tone = tone,
         )
+    }
+
+    /** A gatekeeper: a golem, a lion-dog, a beetle or a serpent, in a sacred rope. */
+    fun gatekeeper(deck: Deck, section: String, objectiveId: String): Species {
+        val base = forKey(deck, "gate:$section", objectiveId)
+        val forms = listOf(Forms.GOLEM, Forms.BEAST, Forms.BEETLE, Forms.SERPENT)
+        return base.copy(form = forms[(hash("gk:" + base.key) % forms.size).toInt()], gear = 2, eyes = listOf(4, 5, 7)[(hash(base.key) % 3).toInt()], mouth = 3)
+    }
+
+    /** The Shihan who guards the exam: an oni, a dragon-serpent, a lion-dog or a great bird, in a kabuto. */
+    fun shihan(deck: Deck): Species {
+        val base = forKey(deck, "shihan", deck.objectives.firstOrNull()?.id.orEmpty())
+        val forms = listOf(Forms.ONI, Forms.SERPENT, Forms.BEAST, Forms.BIRD)
+        return base.copy(name = "Shihan " + base.name, form = forms[(hash("sh:" + base.key) % forms.size).toInt()], gear = 3, eyes = 4, mouth = 4, horns = 0)
     }
 
     /** A creature name made from the term, so the name itself is a little memory hook. */
@@ -114,7 +148,11 @@ object Creatures {
     /** The Sensei who runs an objective's dojo. */
     fun sensei(deck: Deck, o: Objective): Species {
         val key = deck.id + ":sensei:" + o.id
-        return species(key, "Sensei " + senseiName(key), dojoElement(o)).copy(eyes = 1)
+        val base = species(key, "Sensei " + senseiName(key), dojoElement(o))
+        // Senseis are fighters: brutes, beasts, birds of prey, serpents, golems, with a headband and a scowl.
+        val forms = listOf(Forms.ONI, Forms.BEAST, Forms.BIRD, Forms.SERPENT, Forms.GOLEM, Forms.BLOB)
+        val form = forms[(hash("ss:$key") % forms.size).toInt()]
+        return base.copy(form = form, gear = if (form == Forms.BLOB) 0 else 1, headband = form == Forms.BLOB, eyes = if (form == Forms.BLOB) 1 else 4, mouth = if (form == Forms.BLOB) 1 else base.mouth.coerceAtLeast(1))
     }
 
     // ---------------------------------------------------------------- your partner
@@ -193,7 +231,7 @@ object Creatures {
     fun partner(): Pair<Species, Int> {
         val s = Prefs.current
         val st = starters[s.partner.coerceIn(0, starters.size - 1)]
-        val stage = stage(Stats.level(s.xp))
+        val stage = dev.shugyo.data.Goals.stage(Stats.level(s.xp))
         val name = s.partnerName.ifBlank { st.stages[stage - 1] }
         return st.species.copy(name = name) to stage
     }

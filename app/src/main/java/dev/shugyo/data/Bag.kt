@@ -28,6 +28,10 @@ object Bag {
         val bonus: Boolean = false,
         /** Shiny creatures you've beaten or befriended (their species keys). */
         val shiny: Set<String> = emptySet(),
+        /** Gear you've bought ([Gear] ids). */
+        val gear: Set<String> = emptySet(),
+        /** Gear your partner has on (one per slot). */
+        val worn: Set<String> = emptySet(),
     )
 
     /** Things you do that quests count. */
@@ -97,6 +101,8 @@ object Bag {
             done = p.getStringSet("done", null)?.toSet() ?: emptySet(),
             bonus = p.getBoolean("bonus", false),
             shiny = p.getStringSet("shiny", null)?.toSet() ?: emptySet(),
+            gear = p.getStringSet("gear", null)?.toSet() ?: emptySet(),
+            worn = p.getStringSet("worn", null)?.toSet() ?: emptySet(),
         )
         rollDay()
     }
@@ -119,6 +125,8 @@ object Bag {
             ?.putStringSet("done", s.done)
             ?.putBoolean("bonus", s.bonus)
             ?.putStringSet("shiny", s.shiny)
+            ?.putStringSet("gear", s.gear)
+            ?.putStringSet("worn", s.worn)
             ?.apply()
     }
 
@@ -135,6 +143,7 @@ object Bag {
     /** Counts something you did toward today's quests, paying out any that complete. */
     fun note(ev: Ev, n: Int = 1) {
         if (sp == null || n <= 0) return
+        repeat(n) { Goals.event(ev) }
         rollDay()
         val s = current
         val mine = s.quests.mapNotNull { quest(it) }.filter { it.ev == ev && it.id !in s.done }
@@ -209,6 +218,30 @@ object Bag {
         if (sp == null || key in current.shiny) return
         update { it.copy(shiny = it.shiny + key) }
         news.tryEmit("✨ Shiny $name joined your Codex!")
+    }
+
+    /** Whether you have this gear: bought, or earned by meeting its goal. */
+    fun owns(item: Gear.Item) = if (item.goal.isNotEmpty()) Goals.met(item.goal) else item.id in current.gear
+
+    fun buyGear(item: Gear.Item): Boolean {
+        if (owns(item)) return true
+        if (item.goal.isNotEmpty() || current.coins < item.price) return false
+        update { it.copy(coins = it.coins - item.price, gear = it.gear + item.id) }
+        wear(item)
+        return true
+    }
+
+    /** Puts it on (taking off whatever was in that slot), or takes it off if it's on. */
+    fun wear(item: Gear.Item) {
+        if (!owns(item)) return
+        update {
+            if (item.id in it.worn) {
+                it.copy(worn = it.worn - item.id)
+            } else {
+                val others = it.worn.filter { id -> Gear.item(id)?.slot != item.slot }.toSet()
+                it.copy(worn = others + item.id)
+            }
+        }
     }
 
     fun buyTheme(t: Theme): Boolean {

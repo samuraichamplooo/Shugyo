@@ -217,7 +217,7 @@ private fun TrainerCard(xp: Int, goal: Int) {
         return
     }
     val (partner, stage) = dev.shugyo.game.Creatures.partner()
-    val evolveAt = dev.shugyo.game.Creatures.nextEvolution(level)
+    val needs = remember(level, dev.shugyo.data.Goals.state.collectAsState().value) { dev.shugyo.data.Goals.nextEvolution(level) }
     var pets by remember { mutableIntStateOf(0) }
     InkCard(tint = Gold) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -250,10 +250,15 @@ private fun TrainerCard(xp: Int, goal: Int) {
                 Bar(Stats.levelProgress(xp), Gold)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "${Stats.xpFor(level + 1) - xp} XP to Lv ${level + 1}" +
-                        (if (evolveAt > 0) " · evolves at Lv $evolveAt" else " · fully evolved"),
+                    "${Stats.xpFor(level + 1) - xp} XP to Lv ${level + 1}" + (if (needs.isEmpty()) " · fully evolved" else ""),
                     color = Faint, fontSize = 12.sp,
                 )
+                if (needs.isNotEmpty()) {
+                    Text(
+                        "To evolve: " + needs.joinToString(" · ") { (what, done) -> (if (done) "✓ " else "") + what },
+                        color = Faint, fontSize = 12.sp, lineHeight = 16.sp,
+                    )
+                }
                 Text(
                     (if (streak > 0) "🔥 $streak-day streak" else "Start a streak today") + " · today $today/$goal XP",
                     color = if (streak > 0) Gold else Faint, fontSize = 12.sp,

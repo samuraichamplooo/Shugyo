@@ -513,26 +513,12 @@ private object Lines {
     val foeGrr = listOf("Grrr…", "Come on!", "Again!", "Hmph.", "Is that it?")
     val bang = listOf("POW!", "WHAM!", "BAM!", "SMASH!", "KA-POW!", "THWACK!")
 
-    private val specials = listOf(
-        listOf("Foxfire Waltz", "Kitsune-bi Storm", "Nine-Tail Inferno"),
-        listOf("Splash Spiral", "River Rush", "Tidal Trident"),
-        listOf("Leaf Barrage", "Teapot Tempest", "Thousand Disguises"),
-        listOf("Ember Roar", "Drake Blaze", "Crimson Meteor"),
-        listOf("Shadow Claw Flurry", "Shuriken Rain", "Twin-Tail Phantom"),
-        listOf("Pup Rush", "Gale Fang", "Guardian Quake"),
-        listOf("Mochi Pound", "Moonbeam Mallet", "Full Moon Rising"),
-        listOf("Chick Spark", "Falcon Dive", "Thunderstorm Wings"),
-    )
 
-    fun specialMove(stage: Int): String {
-        val i = Prefs.current.partner.coerceIn(0, specials.size - 1)
-        return specials[i][(stage - 1).coerceIn(0, 2)]
-    }
+    /** The super a stage brings (for the evolution scene). */
+    fun specialMove(stage: Int): String = Supers.newest(Prefs.current.partner, stage).name
 
-    fun move(me: Species): String {
-        val signature = Creatures.starters.getOrNull(Prefs.current.partner)?.move
-        return listOfNotNull(signature, me.element.move).random()
-    }
+    /** Your partner's signature move, used now and then for a plain shot. */
+    fun signature(): String? = if (Random.nextBoolean()) Creatures.starters.getOrNull(Prefs.current.partner)?.move else null
 
     fun fill(s: String, foe: String, term: String) = s.replace("{foe}", foe).replace("{t}", term)
 }
@@ -544,9 +530,9 @@ private val PlateLine = Color(0xFF2A0A12)
 private val PlatePaper = Color(0xFFFFF8EC)
 private val HpGreen = Color(0xFF2FD36B)
 
-private class Shot(val kind: Int, val from: Offset, val to: Offset, val c: Color, val born: Long, val ms: Int, val seed: Int)
+internal class Shot(val kind: Int, val from: Offset, val to: Offset, val c: Color, val born: Long, val ms: Int, val seed: Int)
 
-private object K {
+internal object K {
     const val ORB = 0
     const val BEAM = 1
     const val SLASH = 2
@@ -564,12 +550,30 @@ private object K {
     const val SPARKS = 14
     const val LINES = 15
     const val CROSS = 16
+    // Ordinary attacks (see BattleMoves.kt).
+    const val LOB = 17
+    const val RAY = 18
+    const val CRESCENT = 19
+    const val TWISTER = 20
+    const val HITFLASH = 21
+    // Supers.
+    const val CHARGE = 22
+    const val MEGABEAM = 23
+    const val BIGORB = 24
+    const val DOME = 25
+    const val SKYBOLT = 26
+    const val CRACK = 27
+    const val SPIKES = 28
+    const val VORTEX = 29
+    const val DISC = 30
+    const val NOVA = 31
+    const val WAVE = 32
 }
 
-private class FloatText(val id: Long, val text: String, val color: Color, val at: Offset, val big: Boolean, val comic: Boolean = false)
+internal class FloatText(val id: Long, val text: String, val color: Color, val at: Offset, val big: Boolean, val comic: Boolean = false)
 
 /** What the stage is showing right now (the fight's numbers trail the [Bout] while moves play). */
-private class StageState(b: Bout) {
+internal class StageState(b: Bout) {
     var shownFoe by mutableIntStateOf(b.foeHp)
     var shownMe by mutableIntStateOf(b.myHp)
     var shownSp by mutableIntStateOf(b.sp)
@@ -618,6 +622,15 @@ private class StageState(b: Bout) {
     val meKnock = Animatable(0f)
     val foeKnock = Animatable(0f)
     val dark = Animatable(0f)
+    // Dashing across the stage (0 home, 1 up against the other fighter), leaping, being knocked into the air.
+    val meDash = Animatable(0f)
+    val foeDash = Animatable(0f)
+    val meLeap = Animatable(0f)
+    val foeLeap = Animatable(0f)
+    val foeLift = Animatable(0f)
+    var lastMeStyle: Style? = null
+    var lastFoeStyle: Style? = null
+    var lastSuper = ""
     private var ids = 0L
 
     fun shout(me: Boolean, t: String) {
@@ -642,7 +655,7 @@ private class StageState(b: Bout) {
 }
 
 /** Where things stand on a stage of [w]×[h] pixels. */
-private class Geo(val w: Float, val h: Float, val foeBox: Float, val meBox: Float, val foeX: Float, val foeY: Float, val meX: Float, val meY: Float, val px: Float) {
+internal class Geo(val w: Float, val h: Float, val foeBox: Float, val meBox: Float, val foeX: Float, val foeY: Float, val meX: Float, val meY: Float, val px: Float) {
     val foe get() = Offset(foeX + foeBox / 2, foeY + foeBox * 0.55f)
     val me get() = Offset(meX + meBox / 2, meY + meBox * 0.55f)
 }
@@ -760,6 +773,23 @@ fun BattleStage(bout: Bout, modifier: Modifier = Modifier, height: Dp = 220.dp) 
                 pad(Offset(geo.foe.x, geo.foeY + foeBox * 0.93f), foeBox * 1.45f, foeBox * 0.24f, foe.element)
                 pad(Offset(geo.me.x, geo.meY + meBox * 0.93f), meBox * 1.5f, meBox * 0.26f, bout.me.first.element)
             }
+            val meDash = geo.dashTo(true)
+            val foeDash = geo.dashTo(false)
+            // Afterimages while your partner dashes.
+            val speed = kotlin.math.abs(s.meDash.velocity)
+            if (speed > 0.8f && lively) {
+                for (lag in listOf(0.14f, 0.28f)) {
+                    val back = (s.meDash.value - lag * kotlin.math.sign(s.meDash.velocity)).coerceIn(0f, 1f)
+                    CreatureView(
+                        bout.me.first,
+                        Modifier
+                            .offset { IntOffset((geo.meX + back * meDash.x).roundToInt(), (geo.meY + back * meDash.y - s.meLeap.value * h * 0.3f).roundToInt()) }
+                            .size(with(androidx.compose.ui.platform.LocalDensity.current) { meBox.toDp() })
+                            .graphicsLayer { alpha = (0.45f - lag) * (speed / 6f).coerceAtMost(1f) },
+                        stage = bout.me.second, bob = false,
+                    )
+                }
+            }
             // The foe's roar darkens the stage.
             Box(
                 Modifier
@@ -782,8 +812,8 @@ fun BattleStage(bout: Bout, modifier: Modifier = Modifier, height: Dp = 220.dp) 
                 Modifier
                     .offset {
                         IntOffset(
-                            (geo.foeX + s.foeIn.value * w * 0.7f + s.foeKnock.value * foeBox * 0.3f).roundToInt(),
-                            (geo.foeY - s.foeKnock.value * foeBox * 0.06f).roundToInt(),
+                            (geo.foeX + s.foeIn.value * w * 0.7f + s.foeKnock.value * foeBox * 0.3f + s.foeDash.value * foeDash.x).roundToInt(),
+                            (geo.foeY - s.foeKnock.value * foeBox * 0.06f + s.foeDash.value * foeDash.y - s.foeLeap.value * h * 0.3f - s.foeLift.value * foeBox * 0.6f).roundToInt(),
                         )
                     }
                     .size(with(androidx.compose.ui.platform.LocalDensity.current) { foeBox.toDp() }),
@@ -805,8 +835,8 @@ fun BattleStage(bout: Bout, modifier: Modifier = Modifier, height: Dp = 220.dp) 
                 Modifier
                     .offset {
                         IntOffset(
-                            (geo.meX + s.meIn.value * w * 0.7f - s.meKnock.value * meBox * 0.3f).roundToInt(),
-                            (geo.meY + s.meKnock.value * meBox * 0.05f).roundToInt(),
+                            (geo.meX + s.meIn.value * w * 0.7f - s.meKnock.value * meBox * 0.3f + s.meDash.value * meDash.x).roundToInt(),
+                            (geo.meY + s.meKnock.value * meBox * 0.05f + s.meDash.value * meDash.y - s.meLeap.value * h * 0.3f).roundToInt(),
                         )
                     }
                     .size(with(androidx.compose.ui.platform.LocalDensity.current) { meBox.toDp() }),
@@ -962,6 +992,11 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
     foeKnock.snapTo(0f)
     meGlow.snapTo(0f)
     shakeY.snapTo(0f)
+    meDash.snapTo(0f)
+    foeDash.snapTo(0f)
+    meLeap.snapTo(0f)
+    foeLeap.snapTo(0f)
+    foeLift.snapTo(0f)
     if (act !is Act.Line && act !is Act.Charge) dark.snapTo(0f)
 
     when (act) {
@@ -1050,34 +1085,23 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
                 shout(true, Lines.bigCry.random())
                 Sound.play(Sound.Fx.CHARGE)
                 wait(600)
-                val name = Lines.specialMove(b.me.second)
-                if (lively) cut = now() to name
+                val sup = pickSuper(b)
+                if (lively) cut = now() to sup.name
                 Sound.play(Sound.Fx.SPECIAL)
-                say(Who.SYS, "$meName unleashed $name!")
+                say(Who.SYS, "$meName unleashed ${sup.name}!")
                 wait(1400)
-                mePower = 2.2f
-                Sound.play(Sound.Fx.WHOOSH)
-                meAtk++
-                launch { meGlow.animateTo(0f, tween(450)) }
                 shots.add(Shot(K.LINES, to, to, Color.White, now(), 800, 0))
-                repeat(3) { r ->
-                    volley(e, from, to, now() + r * 200L, g.px).let { shots.addAll(it.first) }
-                }
-                shots.add(Shot(K.BEAM, from, to, e.main, now() + 350, 460, 0))
-                wait(900)
+                superMove(this, sup, b, g) { wait(it) }
             } else {
+                val style = pickStyle(true, act.level >= 1)
                 shout(true, if (act.level >= 2) Lines.bigCry.random() else Lines.cry.random())
-                say(Who.SYS, "$meName used ${Lines.move(b.me.first)}!")
+                say(Who.SYS, "$meName used ${moveName(e, style, Lines.signature())}!")
                 wait(240)
                 mePower = 1.3f + act.level * 0.35f
                 Sound.play(Sound.Fx.WHOOSH, 0.7f)
-                meAtk++
                 launch { meGlow.animateTo(0f, tween(300)) }
                 if (act.level >= 2) shots.add(Shot(K.LINES, to, to, Color.White, now(), 600, 0))
-                val (v, travel) = volley(e, from, to, now(), g.px)
-                shots.addAll(v)
-                if (act.level >= 1) shots.addAll(volley(e, from, to, now() + 120, g.px).first)
-                wait(travel.toLong() + if (act.level >= 1) 60 else 0)
+                attack(this, true, e, style, g, act.level >= 1) { wait(it) }
             }
             // Impact: the foe is rocked back, the stage punches in, sparks fly.
             foeHurt = 1.2f + act.level * 0.45f
@@ -1267,9 +1291,10 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
                 Sound.play(Sound.Fx.ROAR, 0.7f)
                 launch { dark.animateTo(0.8f, tween(220)) }
             }
+            val foeStyle = pickStyle(false, act.heavy)
             say(
                 Who.SYS,
-                "$foeName used ${b.foe.element.move}!" + when {
+                "$foeName used ${moveName(b.foe.element, foeStyle)}!" + when {
                     act.misses >= 3 -> " It's merciless!"
                     act.misses == 2 -> " It smells weakness!"
                     else -> ""
@@ -1278,11 +1303,7 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
             wait(if (act.heavy) 420 else 260)
             foePower = if (act.heavy) 1.9f else 1.4f
             Sound.play(Sound.Fx.WHOOSH, 0.6f)
-            foeAtk++
-            val (v, travel) = volley(b.foe.element, from, to, now(), g.px)
-            shots.addAll(v)
-            if (act.heavy) shots.addAll(volley(b.foe.element, from, to, now() + 110, g.px).first)
-            wait(travel.toLong() + if (act.heavy) 60 else 0)
+            attack(this, false, b.foe.element, foeStyle, g, act.heavy) { wait(it) }
             // Impact: your partner is knocked back hard.
             shots.add(Shot(K.RING, to, to, b.foe.element.main, now(), 440, 0))
             shots.add(Shot(K.SLASH, to, to, Color(0xFFFF8AA0), now(), 420, 0))
@@ -1429,27 +1450,27 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
     Unit
 }
 
-private suspend fun StageState.flashOnce(c: Color) {
+internal suspend fun StageState.flashOnce(c: Color) {
     flashColor = c
     flash.snapTo(0f)
     flash.animateTo(1f, tween(70))
     flash.animateTo(0f, tween(160))
 }
 
-private suspend fun StageState.shakeOnce(big: Boolean, huge: Boolean = false) = coroutineScope {
+internal suspend fun StageState.shakeOnce(big: Boolean, huge: Boolean = false) = coroutineScope {
     val a = if (huge) 1.8f else if (big) 1.2f else 0.6f
     launch { for (v in listOf(1f, -0.85f, 0.65f, -0.45f, 0.25f, 0f)) shakeX.animateTo(v * a, tween(if (huge) 40 else 45)) }
     if (big) launch { for (v in listOf(-0.7f, 0.6f, -0.4f, 0.25f, 0f)) shakeY.animateTo(v * a, tween(50)) }
 }
 
 /** The stage punches in on an impact, then settles. */
-private suspend fun StageState.punch(level: Int) {
+internal suspend fun StageState.punch(level: Int) {
     zoom.snapTo(1f + 0.022f * (level + 1))
     zoom.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 420f))
 }
 
 /** A fighter is knocked back ([amount] of its box), then springs back. */
-private suspend fun StageState.knock(me: Boolean, amount: Float) {
+internal suspend fun StageState.knock(me: Boolean, amount: Float) {
     val a = if (me) meKnock else foeKnock
     a.animateTo(amount, tween(70))
     a.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 260f))
@@ -1506,7 +1527,7 @@ private suspend fun StageState.afflict(onMe: Boolean, st: Status, name: String, 
 }
 
 /** A move's projectiles for an element, from [f] to [t], and how long until they land. */
-private fun volley(e: Element, f: Offset, t: Offset, at: Long, px: Float): Pair<List<Shot>, Int> {
+internal fun volley(e: Element, f: Offset, t: Offset, at: Long, px: Float): Pair<List<Shot>, Int> {
     val c = e.main
     val seed = (at % 10_000).toInt()
     return when (e) {
@@ -1684,6 +1705,7 @@ private fun DrawScope.drawShot(s: Shot, k: Float) {
             val c = if (i % 2 == 0) Color(0xFFFFD166) else s.c
             drawCircle(c, 5 * d * (1 - k), Offset(x, t.y - rise), alpha = 1 - k)
         }
+        in K.LOB..K.WAVE -> drawMoveShot(s, k)
         K.SPARKS -> {
             // Streaks flying out of the impact (more for a stronger hit).
             val n = 10 + s.seed.coerceIn(0, 3) * 5
@@ -1872,13 +1894,26 @@ private fun TextBox(s: StageState, meName: String, foeName: String, meColor: Col
                 .background(Color.White)
                 .border(3.dp, PlateLine, RoundedCornerShape(12.dp))
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { shown = full.length }
-                .padding(start = 12.dp, end = 44.dp, top = 6.dp, bottom = 6.dp),
+                .padding(start = 12.dp, end = if (s.who == Who.ME && dev.shugyo.game.Speak.hasJapanese(s.text)) 84.dp else 44.dp, top = 6.dp, bottom = 6.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
             Text(
                 full.take(shown), color = PlateInk, fontWeight = FontWeight.Bold, fontSize = fsp(13f), lineHeight = fsp(16f),
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
+        }
+        // Japanese in the line: hear how it's said.
+        if (s.who == Who.ME && dev.shugyo.game.Speak.hasJapanese(s.text)) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(top = 8.dp, end = 44.dp)
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFFFFF1D6))
+                    .clickable { dev.shugyo.game.Speak.say(s.text) },
+                contentAlignment = Alignment.Center,
+            ) { Text("🔊", fontSize = fsp(15f)) }
         }
         // Sound on/off, right in the battle.
         Box(

@@ -88,7 +88,7 @@ fun TrialScreen(deckId: String, section: String) {
     val number = BookOutline.numberOf(section).ifEmpty { section }
     val first = deck.objectives.firstOrNull { it.section == section }
     val keeper = remember(deck.id, section) {
-        Creatures.forKey(deck, "gate:$section", first?.id.orEmpty()).let { it.copy(name = "Gatekeeper " + it.name) }
+        Creatures.gatekeeper(deck, section, first?.id.orEmpty()).let { it.copy(name = "Gatekeeper " + it.name) }
     }
     val partner = if (Creatures.hasPartner()) Creatures.partner() else null
     val p = Store.progress(deck.id)
@@ -116,6 +116,13 @@ fun TrialScreen(deckId: String, section: String) {
     val settings = Prefs.settings.collectAsState().value
     val style = settings.trialStyle
     val length = settings.trialLength.coerceIn(0, Trials.FULL)
+    // Pressure mode: each item's time, and when it came up.
+    var shownAt by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    LaunchedEffect(at, runId) { shownAt = android.os.SystemClock.uptimeMillis() }
+    fun secondsFor(item: TrialItem): Int = if (!settings.pressure) 0 else when (item) {
+        is TrialItem.Recall -> Pressure.seconds(item.r.term.definition + item.r.term.term, item.r.choices, item.r.format == Trials.Format.TYPE)
+        is TrialItem.Ask -> Pressure.seconds(item.q.prompt, item.q.choices, false)
+    }
     fun start() {
         val plan = Trials.plan(deck, section, style, length, p)
         queue.clear()
@@ -134,6 +141,8 @@ fun TrialScreen(deckId: String, section: String) {
     }
 
     fun answered(item: TrialItem, ok: Boolean) {
+        val swift = ok && Pressure.swift(android.os.SystemClock.uptimeMillis() - shownAt, secondsFor(item))
+        if (swift) Fx.pop("⚡ Swift strike!", Gold, center = true)
         if (item.key !in firstTry) firstTry[item.key] = ok
         if (item is TrialItem.Ask) {
             val id = item.q.id
@@ -147,7 +156,7 @@ fun TrialScreen(deckId: String, section: String) {
         if (ok) {
             mastered[item.key] = true
             hits++
-            bout.hit((unique - mastered.size) * 10, "−10", term)
+            bout.hit((unique - mastered.size) * 10, "−10", term, strong = swift)
         } else {
             bout.miss((bout.myHp - 10).coerceAtLeast(0), "−10", term)
             hurt++
@@ -167,6 +176,7 @@ fun TrialScreen(deckId: String, section: String) {
         saved = true
         dev.shugyo.data.Bag.note(dev.shugyo.data.Bag.Ev.TRIAL)
         Trials.save(deck.id, section, score, length)
+        if (Trials.earnsSeal(score, length)) dev.shugyo.data.Goals.trialCleared()
         Stats.award(firstTry.values.count { it } * 4 + if (score >= Trials.CLEAR && length == Trials.FULL) 60 else 0)
     }
     val hp by animateFloatAsState(if (unique == 0) 1f else 1f - mastered.size.toFloat() / unique, tween(500), label = "hp")
@@ -226,8 +236,8 @@ fun TrialScreen(deckId: String, section: String) {
                             if (retry) Pill("Again: you missed this one", Gold)
                         }
                         when (item) {
-                            is TrialItem.Recall -> RecallCard(item.r, deck.terms, style, onAnswer = { ok -> answered(item, ok) }) { at++ }
-                            is TrialItem.Ask -> AskCard(item.q, onAnswer = { ok -> answered(item, ok) }) { at++ }
+                            is TrialItem.Recall -> RecallCard(item.r, deck.terms, style, secondsFor(item), onAnswer = { ok -> answered(item, ok) }) { at++ }
+                            is TrialItem.Ask -> AskCard(item.q, secondsFor(item), onAnswer = { ok -> answered(item, ok) }) { at++ }
                             null -> {}
                         }
                     }
@@ -279,7 +289,7 @@ private fun TrialIntro(objectives: Int, previews: List<Trials.Plan>, length: Int
             Text(
                 "Anything you miss comes back at the end until you get it right" +
                     (if (style == Trials.CHOICE) "" else ", and a missed term comes back as one you type") +
-                    ". " + if (length == Trials.FULL) "Score ${Trials.CLEAR}%+ on the first try to earn the section's seal." else "This shows your score; the seal comes from the Full trial.",
+                    ". " + if (length == Trials.FULL) "Score ${Trials.CLEAR}%+ on the first try to earn the section's seal." else "Score ${Trials.CHECK_SEAL}%+ on the first try to earn the section's seal (${Trials.CLEAR}%+ on the Full trial).",
                 color = Faint, fontSize = 13.sp,
             )
             best?.let {
@@ -294,6 +304,7 @@ private fun TrialIntro(objectives: Int, previews: List<Trials.Plan>, length: Int
         }
         Text("Key-term style", color = Faint, fontSize = 13.sp)
         Chips(Trials.styles, style, CardsColor) { n -> Prefs.update { it.copy(trialStyle = n) } }
+        PressureToggle()
         BigButton("⚔️ Begin the trial", onStart, Modifier.fillMaxWidth(), color = BattleColor, textColor = Ink, enabled = plan.recalls.isNotEmpty() || plan.questions.isNotEmpty())
         if (plan.recalls.isEmpty() && plan.questions.isEmpty()) {
             Text("This section has no key terms or questions yet. Run the deep check on the set first.", color = Faint, fontSize = 13.sp)
@@ -320,15 +331,23 @@ private fun Chips(labels: List<String>, selected: Int, color: androidx.compose.u
 }
 
 @Composable
-private fun RecallCard(r: Trials.Recall, all: List<Term>, style: Int, onAnswer: (Boolean) -> Unit, onNext: () -> Unit) {
+private fun RecallCard(r: Trials.Recall, all: List<Term>, style: Int, timer: Int, onAnswer: (Boolean) -> Unit, onNext: () -> Unit) {
     val t = r.term
     var result by remember(r) { mutableStateOf<Boolean?>(null) }
     var picked by remember(r) { mutableIntStateOf(-1) }
+    var late by remember(r) { mutableStateOf(false) }
     fun answer(ok: Boolean) {
         if (result != null) return
         result = ok
         Fx.answer(ok, spark = r.format == Trials.Format.TYPE)
         onAnswer(ok)
+    }
+    if (timer > 0) {
+        PressureBar(r, timer, result != null) {
+            late = true
+            answer(false)
+        }
+        if (late) Text("⏰ Time's up! The Gatekeeper strikes.", color = Bad, fontWeight = FontWeight.Bold, fontSize = 14.sp)
     }
     InkCard(Modifier.fillMaxWidth()) {
         when (r.format) {
@@ -349,7 +368,7 @@ private fun RecallCard(r: Trials.Recall, all: List<Term>, style: Int, onAnswer: 
                 Spacer(Modifier.height(8.dp))
                 Text("This describes: ${r.shown?.term.orEmpty()}", color = CardsColor, fontWeight = FontWeight.Bold, fontSize = 18.sp)
             }
-            Trials.Format.TYPE -> TypeIt(r, all, style, result) { ok -> answer(ok) }
+            Trials.Format.TYPE -> TypeIt(r, all, style, result, noHints = timer > 0) { ok -> answer(ok) }
         }
         if (r.format != Trials.Format.TYPE) {
             Spacer(Modifier.height(12.dp))
@@ -389,10 +408,10 @@ private fun RecallCard(r: Trials.Recall, all: List<Term>, style: Int, onAnswer: 
 
 /** Type the term from its definition. Mixed style shows a letter hint; Type-everything has a Hint button. */
 @Composable
-private fun TypeIt(r: Trials.Recall, all: List<Term>, style: Int, result: Boolean?, onAnswer: (Boolean) -> Unit) {
+private fun TypeIt(r: Trials.Recall, all: List<Term>, style: Int, result: Boolean?, noHints: Boolean = false, onAnswer: (Boolean) -> Unit) {
     val t = r.term
     var typed by remember(r) { mutableStateOf("") }
-    var hint by remember(r) { mutableStateOf(r.hint) }
+    var hint by remember(r) { mutableStateOf(r.hint && !noHints) }
     Text("Type the key term", color = Faint, fontSize = 13.sp)
     Spacer(Modifier.height(8.dp))
     RichText(t.definition, color = Paper)
@@ -416,7 +435,7 @@ private fun TypeIt(r: Trials.Recall, all: List<Term>, style: Int, result: Boolea
     if (result == null) {
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (!hint) GhostButton("Hint", { hint = true }, Modifier.weight(1f))
+            if (!hint && !noHints) GhostButton("Hint", { hint = true }, Modifier.weight(1f))
             GhostButton("Show me", { onAnswer(false) }, Modifier.weight(1f))
             BigButton("Check", { onAnswer(Trials.matches(t, typed, all)) }, Modifier.weight(1.6f), color = CardsColor, textColor = Ink, enabled = typed.isNotBlank())
         }
@@ -424,8 +443,20 @@ private fun TypeIt(r: Trials.Recall, all: List<Term>, style: Int, result: Boolea
 }
 
 @Composable
-private fun AskCard(q: Question, onAnswer: (Boolean) -> Unit, onNext: () -> Unit) {
+private fun AskCard(q: Question, timer: Int, onAnswer: (Boolean) -> Unit, onNext: () -> Unit) {
     val st = remember(q) { QState() }
+    var late by remember(q) { mutableStateOf(false) }
+    if (timer > 0) {
+        PressureBar(q, timer, st.checked) {
+            if (!st.checked) {
+                late = true
+                st.checked = true
+                Fx.answer(false, spark = false)
+                onAnswer(false)
+            }
+        }
+        if (late) Text("⏰ Time's up! The Gatekeeper strikes.", color = Bad, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+    }
     QuestionCard(q, st) { ok -> onAnswer(ok) }
     if (st.checked) BigButton("Next →", onNext, Modifier.fillMaxWidth(), color = BattleColor, textColor = Ink)
 }
@@ -443,7 +474,7 @@ private fun TrialDone(
 ) {
     val full = length == Trials.FULL
     val passed = score >= Trials.CLEAR
-    val cleared = full && passed
+    val cleared = Trials.earnsSeal(score, length)
     val name = Trials.lengths[length.coerceIn(0, Trials.FULL)]
     val missed = items.filter { firstTry[it.key] == false }
     Column(
@@ -456,10 +487,10 @@ private fun TrialDone(
         InkCard(Modifier.fillMaxWidth(), border = (if (cleared) Good else Gold).copy(alpha = 0.5f)) {
             Text(
                 when {
-                    cleared -> "🏅 Section cleared!"
+                    cleared -> "🏅 Section cleared! The seal is yours."
                     full -> "Gate passed. The seal needs ${Trials.CLEAR}%."
-                    passed -> "✅ $name check passed"
-                    else -> "$name check done. Aim for ${Trials.CLEAR}%+."
+                    passed -> "✅ $name trial passed. ${Trials.CHECK_SEAL}%+ earns the seal."
+                    else -> "$name trial done. Aim for ${Trials.CHECK_SEAL}%+ for the seal."
                 },
                 color = if (passed) Good else Paper, fontWeight = FontWeight.Bold, fontSize = 19.sp,
             )
@@ -470,7 +501,7 @@ private fun TrialDone(
             }
             Text(
                 if (full) "You got every one right in the end. That's the whole section."
-                else "You got every one right in the end. The seal comes from the Full trial (every key term and question).",
+                else "You got every one right in the end. The seal: ${Trials.CHECK_SEAL}%+ on a ${name.lowercase()} trial, or ${Trials.CLEAR}%+ on the Full one.",
                 color = Soft, fontSize = 14.sp,
             )
             if (full) best?.let { if (it.percent > score) Text("Your best: ${it.percent}%", color = Faint, fontSize = 13.sp) }

@@ -23,6 +23,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -80,7 +81,16 @@ fun CreatureView(
     woozy: Boolean = false,
     /** A pulsing color over it (poison, a burn, rage); Unspecified for none. */
     tint: Color = Color.Unspecified,
+    /** Gear to show on a partner (null: your partner wears what you've put on it in the Shop). */
+    outfit: Set<String>? = null,
 ) {
+    val partnerNo = species.key.removePrefix("starter:").takeIf { species.key.startsWith("starter:") }?.toIntOrNull()
+    val worn = when {
+        outfit != null -> outfit
+        partnerNo != null && partnerNo == dev.shugyo.data.Prefs.current.partner ->
+            dev.shugyo.data.Bag.state.collectAsState().value.worn
+        else -> emptySet()
+    }
     val lively = bob && !silhouette && Motion.lively
     val life = if (lively) rememberLife(cheerKey, hitKey) else null
     val idle = rememberInfiniteTransition(label = "idle")
@@ -151,10 +161,10 @@ fun CreatureView(
                 p
             }
         }
-        val partner = species.key.removePrefix("starter:").takeIf { species.key.startsWith("starter:") }?.toIntOrNull()
+        val partner = partnerNo
         val draw: DrawScope.() -> Unit = {
             if (partner != null && PartnerArt.has(partner)) {
-                with(PartnerArt) { drawPartner(partner, stage, silhouette, flash.value, pose) }
+                with(PartnerArt) { drawPartner(partner, stage, silhouette, flash.value, pose, worn) }
             } else {
                 drawCreature(species, stage, silhouette, flash.value, pose)
             }
@@ -310,6 +320,10 @@ private fun rememberLife(cheerKey: Int, hitKey: Int): Life {
 
 /** Draws [sp] in a 100×100 box scaled to fit, standing on the bottom. */
 fun DrawScope.drawCreature(sp: Species, stage: Int, silhouette: Boolean, flash: Float = 0f, pose: Pose? = null) {
+    if (sp.form != Forms.BLOB) {
+        drawMonster(sp, stage, silhouette, flash, pose)
+        return
+    }
     val box = min(size.width, size.height)
     val ox = (size.width - box) / 2f
     val oy = (size.height - box) / 2f

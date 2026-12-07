@@ -21,12 +21,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.shugyo.data.Bag
+import dev.shugyo.data.Gear
+import dev.shugyo.data.Goals
+import dev.shugyo.game.Creatures
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import dev.shugyo.game.Sound
 
 /** Today's three quests, your coins, and the shop: battle items and stage themes. */
 @Composable
 fun ShopScreen() {
     val bag by Bag.state.collectAsState()
+    var preview by remember { mutableStateOf("") }
     Screen("🎯 Quests & Shop", subtitle = "🪙 ${bag.coins} coins") {
         LazyColumn(
             Modifier.weight(1f),
@@ -49,6 +57,15 @@ fun ShopScreen() {
                     }
                 }
             }
+            item { GearPreview(preview) }
+            for (slot in Gear.Slot.entries) {
+                item { SectionLabel("Gear · ${slot.label}") }
+                items(Gear.items.filter { it.slot == slot }, key = { it.id }) { g ->
+                    GearRow(g, g.id in bag.worn, Bag.owns(g), bag.coins, preview == g.id) { preview = if (preview == g.id) "" else g.id }
+                }
+            }
+            item { SectionLabel("Dojo record") }
+            item { RecordCard() }
             item { SectionLabel("Today's quests") }
             items(bag.quests.mapNotNull { Bag.quest(it) }, key = { it.id }) { q ->
                 val n = bag.progress[q.id] ?: 0
@@ -126,6 +143,106 @@ fun ShopScreen() {
                 }
             }
             item { Spacer(Modifier.padding(8.dp)) }
+        }
+    }
+}
+
+/** Your partner in its gear (and trying on [preview]). */
+@Composable
+private fun GearPreview(preview: String) {
+    val bag by Bag.state.collectAsState()
+    if (!Creatures.hasPartner()) return
+    val (partner, stage) = Creatures.partner()
+    val p = Gear.item(preview)
+    val outfit = if (p == null) bag.worn else bag.worn.filter { Gear.item(it)?.slot != p.slot }.toSet() + p.id
+    InkCard(Modifier.fillMaxWidth(), tint = Seal) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            dev.shugyo.game.CreatureView(partner, Modifier.size(120.dp), stage = stage, outfit = outfit)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("${partner.name}'s gear", color = Paper, fontWeight = FontWeight.Black, fontSize = 18.sp)
+                Text(
+                    if (p != null) "Trying on: ${p.emoji} ${p.name}" else "Headbands, masks and blades. Tap one to try it on; earn the rare ones with streaks and bosses.",
+                    color = Faint, fontSize = 13.sp, lineHeight = 17.sp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GearRow(g: Gear.Item, worn: Boolean, owned: Boolean, coins: Int, trying: Boolean, onTry: () -> Unit) {
+    val record by Goals.state.collectAsState()
+    InkCard(
+        Modifier.fillMaxWidth(),
+        border = if (worn) Gold.copy(alpha = 0.7f) else if (trying) Seal.copy(alpha = 0.7f) else Hairline,
+        onClick = onTry,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(g.emoji, fontSize = 28.sp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(g.name, color = Paper, fontWeight = FontWeight.SemiBold)
+                val goal = Goals.goals[g.goal]
+                val line = if (goal != null && !owned) {
+                    val (have, need) = goal.progress(record)
+                    "🔒 ${goal.text}" + if (need > 1) " ($have/$need)" else ""
+                } else {
+                    g.what
+                }
+                Text(line, color = Faint, fontSize = 13.sp, lineHeight = 17.sp)
+            }
+            Spacer(Modifier.width(8.dp))
+            when {
+                owned -> GhostButton(if (worn) "Take off" else "Wear", { Bag.wear(g) })
+                g.goal.isNotEmpty() -> Text("Earn it", color = Faint, fontSize = 12.sp)
+                else -> BigButton("${g.price} 🪙", {
+                    if (Bag.buyGear(g)) {
+                        Sound.play(Sound.Fx.WIN)
+                        Fx.pop("${g.emoji} ${g.name}!", Gold, center = true)
+                    }
+                }, color = Gold, textColor = Ink, enabled = coins >= g.price)
+            }
+        }
+    }
+}
+
+/** Your streaks and totals, what the next evolution needs, and your partner's supers (and what unlocks them). */
+@Composable
+private fun RecordCard() {
+    val r by Goals.state.collectAsState()
+    val settings by dev.shugyo.data.Prefs.settings.collectAsState()
+    val level = dev.shugyo.data.Stats.level(settings.xp)
+    InkCard(Modifier.fillMaxWidth()) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((label, v) in listOf("Best streak" to "🔥 ${r.bestStreak}", "Right" to "✅ ${r.right}", "Trials" to "🏯 ${r.trials}", "Shihans" to "👹 ${r.bosses}")) {
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(v, color = Paper, fontWeight = FontWeight.Black, fontSize = 15.sp)
+                    Text(label, color = Faint, fontSize = 11.sp)
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Text("Streak rewards: 10 in a row +25 🪙 · 15 +50 🪙 and the Blazing Headband · 20 +80 🪙 and the Dragon Katana", color = Faint, fontSize = 12.sp, lineHeight = 16.sp)
+        if (Creatures.hasPartner()) {
+            val needs = Goals.nextEvolution(level)
+            Spacer(Modifier.height(10.dp))
+            Text(if (needs.isEmpty()) "✨ Fully evolved" else "Next evolution needs:", color = Paper, fontWeight = FontWeight.SemiBold)
+            for ((what, done) in needs) Text((if (done) "✅ " else "⬜ ") + what, color = if (done) Good else Faint, fontSize = 13.sp)
+            Spacer(Modifier.height(10.dp))
+            Text("Supers", color = Paper, fontWeight = FontWeight.SemiBold)
+            val stage = Creatures.partner().second
+            for (sup in Supers.all(settings.partner)) {
+                val ready = sup.stage <= stage && Goals.met(sup.goal)
+                val why = buildList {
+                    if (sup.stage > stage) add("evolve to stage ${sup.stage}")
+                    Goals.goals[sup.goal]?.let { if (!it.met(r)) add(it.text.replaceFirstChar { c -> c.lowercase() }) }
+                }
+                Text(
+                    (if (ready) "⚡ " else "🔒 ") + sup.name + if (why.isEmpty()) "" else " · " + why.joinToString(" and "),
+                    color = if (ready) Gold else Faint, fontSize = 13.sp, lineHeight = 17.sp,
+                )
+            }
         }
     }
 }

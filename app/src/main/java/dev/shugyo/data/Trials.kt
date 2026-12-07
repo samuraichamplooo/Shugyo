@@ -14,6 +14,22 @@ import kotlin.random.Random
  */
 object Trials {
     const val CLEAR = 80
+    /** A shorter trial (Quick or Half) earns the seal too, at this first-try score. */
+    const val CHECK_SEAL = 90
+
+    /** Whether a trial of [length] with this first-try [score] earns the section's seal. */
+    fun earnsSeal(score: Int, length: Int) = if (length == FULL) score >= CLEAR else score >= CHECK_SEAL
+
+    /** How many sections (in every set) have their seal. */
+    fun sealCount(): Int {
+        val root = all()
+        var n = 0
+        for (deck in root.keys()) {
+            val d = root.optJSONObject(deck) ?: continue
+            for (sec in d.keys()) if (d.optJSONObject(sec)?.optBoolean("cleared") == true) n++
+        }
+        return n
+    }
 
     /** [percent] is the best Full trial (-1 if none yet); [check] the last Quick or Half check (-1 if none). */
     data class Best(val percent: Int, val cleared: Boolean, val time: Long, val check: Int = -1, val checkLength: Int = FULL)
@@ -70,9 +86,10 @@ object Trials {
         val rec = d.optJSONObject(section) ?: JSONObject()
         if (length == FULL) {
             val best = maxOf(percent, rec.optInt("best", 0))
-            rec.put("best", best).put("cleared", best >= CLEAR)
+            rec.put("best", best).put("cleared", rec.optBoolean("cleared") || best >= CLEAR)
         } else {
             rec.put("check", percent).put("checkLength", length)
+            if (percent >= CHECK_SEAL) rec.put("cleared", true)
         }
         d.put(section, rec.put("time", System.currentTimeMillis()))
         try {

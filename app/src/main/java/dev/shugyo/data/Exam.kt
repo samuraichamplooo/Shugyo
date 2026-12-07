@@ -208,7 +208,10 @@ object Exam {
     fun finish(s: ExamSession): Int {
         if (s.rewarded) return 0
         s.rewarded = true
-        if (s.percent >= PASS) Bag.earn(50, "🏯 Exam passed!")
+        if (s.percent >= PASS) {
+            Bag.earn(50, "🏯 Exam passed!")
+            Goals.bossDefeated()
+        }
         val touched = HashSet<String>()
         s.items.forEachIndexed { i, it ->
             val p = Store.progress(it.deckId)

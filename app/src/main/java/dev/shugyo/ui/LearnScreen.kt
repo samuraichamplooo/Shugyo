@@ -186,7 +186,7 @@ private fun TrialGate(deck: dev.shugyo.data.Deck, section: String, outcomes: Int
                     best == null -> "Not tried yet"
                     best.cleared -> "Cleared · best ${best.percent}%"
                     best.percent >= 0 -> "Best ${best.percent}% · clear at ${Trials.CLEAR}%"
-                    else -> "${Trials.lengths[best.checkLength.coerceIn(0, Trials.FULL)]} check ${best.check}% · the seal needs the Full trial"
+                    else -> "${Trials.lengths[best.checkLength.coerceIn(0, Trials.FULL)]} check ${best.check}% · seal at ${Trials.CHECK_SEAL}%+"
                 },
                 color = if (best?.cleared == true) Good else Gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
             )
@@ -522,7 +522,7 @@ private fun BossNode(deck: dev.shugyo.data.Deck, section: String, outcomes: Int,
     val best = Trials.best(deck.id, section)
     val cleared = best?.cleared == true
     val first = deck.objectives.firstOrNull { it.section == section }
-    val keeper = remember(deck.id, section) { dev.shugyo.game.Creatures.forKey(deck, "gate:$section", first?.id.orEmpty()) }
+    val keeper = remember(deck.id, section) { dev.shugyo.game.Creatures.gatekeeper(deck, section, first?.id.orEmpty()) }
     val terms = deck.objectives.filter { it.section == section }.flatMap { deck.termsFor(it) }.distinctBy { it.id }.size
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
@@ -554,7 +554,7 @@ private fun BossNode(deck: dev.shugyo.data.Deck, section: String, outcomes: Int,
                 best == null -> "The Gatekeeper waits · $terms key terms, $outcomes outcomes"
                 best.cleared -> "Cleared · best ${best.percent}%"
                 best.percent >= 0 -> "Best ${best.percent}% · clear at ${Trials.CLEAR}%"
-                else -> "${Trials.lengths[best.checkLength.coerceIn(0, Trials.FULL)]} check ${best.check}% · the seal needs the Full trial"
+                else -> "${Trials.lengths[best.checkLength.coerceIn(0, Trials.FULL)]} check ${best.check}% · seal at ${Trials.CHECK_SEAL}%+"
             },
             color = if (cleared) Good else Gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
         )

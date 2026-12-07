@@ -29,7 +29,8 @@ data class Settings(
     val examBattle: Boolean = true,
     val soundOn: Boolean = true,             // battle sound effects
     val musicOn: Boolean = true,             // battle music          // mock exams as a boss battle (false: real test, answers at the end)
-    val musicTrack: String = "",             // battle music: "" each mode its own track, else a track id (Sound.tracks)
+    val musicTrack: String = "",
+    val pressure: Boolean = false,           // trials and boss exams: every question timed             // battle music: "" each mode its own track, else a track id (Sound.tracks)
     val teachStyle: Int = 0,                 // lesson "Teach your partner": 0 explain in your own words (AI-graded), 1 fill in the blanks
     val podStudio: Boolean = true,           // podcast: natural Gemini voices (false: the phone's own voices)
     val voiceSensei: String = "Charon",      // Gemini voice for Sensei
@@ -82,6 +83,7 @@ object Prefs {
             podStudio = sp.getBoolean("podStudio", d.podStudio),
             teachStyle = sp.getInt("teachStyle", d.teachStyle),
             musicTrack = sp.getString("musicTrack", d.musicTrack) ?: "",
+            pressure = sp.getBoolean("pressure", d.pressure),
             voiceSensei = sp.getString("voiceSensei", d.voiceSensei) ?: d.voiceSensei,
             voicePartner = sp.getString("voicePartner", d.voicePartner) ?: d.voicePartner,
             ttsModel = sp.getString("ttsModel", d.ttsModel) ?: "",
@@ -126,6 +128,7 @@ object Prefs {
             .putBoolean("podStudio", s.podStudio)
             .putInt("teachStyle", s.teachStyle)
             .putString("musicTrack", s.musicTrack)
+            .putBoolean("pressure", s.pressure)
             .putString("voiceSensei", s.voiceSensei)
             .putString("voicePartner", s.voicePartner)
             .putString("ttsModel", s.ttsModel)
