@@ -20,6 +20,8 @@ object Goals {
         val bosses: Int = 0,
         val specials: Int = 0,
         val friends: Int = 0,
+        /** Study sets whose whole dojo (every lesson) you've passed. */
+        val dojos: Int = 0,
         /** The highest stage your partner has reached (it never goes back). */
         val earnedStage: Int = 1,
         /** The stage whose evolution scene you've seen. */
@@ -36,6 +38,7 @@ object Goals {
         Goal("streak15", "Land 15 right in a row", "🔥", { it.bestStreak }, 15),
         Goal("streak20", "Land 20 right in a row", "💥", { it.bestStreak }, 20),
         Goal("lessons3", "Pass 3 lesson spars", "⛩", { it.lessons }, 3),
+        Goal("dojo1", "Finish every lesson in a set's dojo", "🥋", { it.dojos }, 1),
         Goal("trials2", "Earn 2 section trial seals", "🏯", { it.trials }, 2),
         Goal("boss1", "Defeat a Shihan (pass a mock exam)", "👹", { it.bosses }, 1),
         Goal("right100", "Get 100 answers right", "📚", { it.right }, 100),
@@ -64,6 +67,7 @@ object Goals {
             bosses = p.getInt("bosses", 0),
             specials = p.getInt("specials", 0),
             friends = p.getInt("friends", 0),
+            dojos = p.getStringSet("dojoDecks", null)?.size ?: 0,
             earnedStage = p.getInt("earnedStage", before),
             shownStage = p.getInt("shownStage", before),
         )
@@ -95,18 +99,21 @@ object Goals {
 
     // ---------------------------------------------------------------- evolution
 
-    /** Stage 2: level 10 and 3 lesson spars passed. Stage 3: level 25, 2 trials cleared and a Shihan defeated. */
+    /**
+     * Stage 2: level 10 and 3 lesson spars passed, or a whole dojo finished (so working through a set's
+     * lessons always earns at least one evolution). Stage 3: level 25, 2 trials cleared and a Shihan defeated.
+     */
     fun stage(level: Int): Int {
         val byLevel = Creatures.stage(level)
         var st = 1
-        if (byLevel >= 2 && met("lessons3")) st = 2
+        if ((byLevel >= 2 && met("lessons3")) || met("dojo1")) st = 2
         if (byLevel >= 3 && st == 2 && met("trials2") && met("boss1")) st = 3
         return maxOf(st, current.earnedStage)
     }
 
     /** What the next evolution still needs: (what, done) lines; empty when fully evolved. */
     fun nextEvolution(level: Int): List<Pair<String, Boolean>> = when (stage(level)) {
-        1 -> listOf("Reach Lv 10" to (level >= 10), goalLine("lessons3"))
+        1 -> listOf("Reach Lv 10" to (level >= 10), goalLine("lessons3"), "…or finish every lesson in a set's dojo" to met("dojo1"))
         2 -> listOf("Reach Lv 25" to (level >= 25), goalLine("trials2"), goalLine("boss1"))
         else -> emptyList()
     }
@@ -166,6 +173,22 @@ object Goals {
             Bag.Ev.BEFRIEND -> update { it.copy(friends = it.friends + 1) }
             else -> return
         }
+        checkEvolution()
+    }
+
+    /**
+     * Counts [deckId]'s dojo as finished if you've passed every one of its lessons (each set once). Called when
+     * a lesson is passed and when a set is opened, so dojos finished before this existed count too.
+     */
+    fun dojoCheck(deckId: String, objectives: List<String>, learned: Set<String>) {
+        val p = sp ?: return
+        if (objectives.isEmpty() || !objectives.all { it in learned }) return
+        val done = p.getStringSet("dojoDecks", null)?.toMutableSet() ?: mutableSetOf()
+        if (!done.add(deckId)) return
+        p.edit().putStringSet("dojoDecks", done).apply()
+        val first = current.dojos == 0
+        update { it.copy(dojos = done.size) }
+        if (first) Bag.news.tryEmit("🥋 Dojo complete! Your partner feels a change coming…")
         checkEvolution()
     }
 

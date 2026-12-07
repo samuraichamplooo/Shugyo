@@ -165,6 +165,7 @@ fun LessonPlayer(deckId: String, index: Int) {
             p.learned.add(o.id)
             Store.progressChanged(deck.id)
             Stats.award(25)
+            dev.shugyo.data.Goals.dojoCheck(deck.id, deck.objectives.map { it.id }, p.learned)
         }
     }
 

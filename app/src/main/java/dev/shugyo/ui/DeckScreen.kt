@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +53,8 @@ fun DeckScreen(deckId: String) {
         return
     }
     val p = Store.progress(deck.id)
+    // A dojo finished before this check existed still counts toward your partner's evolution.
+    LaunchedEffect(deck.id, tick) { dev.shugyo.data.Goals.dojoCheck(deck.id, deck.objectives.map { it.id }, p.learned) }
     val mastery = remember(tick, deck) { Srs.mastery(deck, p) }
     val learned = deck.objectives.count { it.id in p.learned }
     val due = remember(tick, deck) { Srs.waitingToday(deck, p) }
