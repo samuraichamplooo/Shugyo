@@ -33,7 +33,7 @@ object Sound {
     /** Track files that are ready: id → file ("classic" plus [Music.tracks]). */
     private val musicFiles = java.util.concurrent.ConcurrentHashMap<String, File>()
     /** Which mix the battle on screen wants ("battle", "lesson", "boss", "calm"). */
-    private var pool = "battle"
+    private var mixName = "battle"
     /** The track picked for now from the mix. */
     private var current = ""
     private val recent = ArrayDeque<String>()
@@ -118,8 +118,8 @@ object Sound {
     }
 
     /** A battle came on screen: the music plays while at least one is showing, a fresh pick from its mix. */
-    fun battleStart(pool: String = "battle") {
-        this.pool = pool
+    fun battleStart(mix: String = "battle") {
+        mixName = mix
         current = ""
         musicWanted++
         syncMusic()
@@ -127,7 +127,7 @@ object Sound {
 
     /** A track from the mix that wasn't played just now. */
     private fun pick(): String {
-        val ready = (pools[pool] ?: listOf("classic")).filter { musicFiles.containsKey(it) }
+        val ready = (pools[mixName] ?: listOf("classic")).filter { musicFiles.containsKey(it) }
         if (ready.isEmpty()) return "classic"
         val fresh = ready.filter { it !in recent && it != playing }
         val id = fresh.ifEmpty { ready.filter { it != playing } }.ifEmpty { ready }.random()
@@ -232,8 +232,8 @@ object Sound {
         val want = ready && musicWanted > 0 && foreground && Prefs.current.musicOn
         // Your pick in Settings, else the mix (the classic stands in while the others are first made).
         val pin = Prefs.current.musicTrack.takeIf { it.isNotEmpty() && musicFiles.containsKey(it) }
-        val mix = pools[pool] ?: emptyList()
-        if (want && pin == null && (current.isEmpty() || !musicFiles.containsKey(current) || (current == "classic" && "classic" !in mix))) {
+        val inMix = pools[mixName] ?: emptyList()
+        if (want && pin == null && (current.isEmpty() || !musicFiles.containsKey(current) || (current == "classic" && "classic" !in inMix))) {
             current = pick()
         }
         val track = pin ?: current.ifEmpty { "classic" }
