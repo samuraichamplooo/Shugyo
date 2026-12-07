@@ -74,6 +74,11 @@ private sealed interface TrialItem {
     data class Ask(val q: Question) : TrialItem {
         override val key get() = "q:" + q.id
     }
+
+    /** A surprise minigame round partway through: it doesn't count toward the score. */
+    data class Play(val game: Game) : TrialItem {
+        override val key get() = "g:" + game.name
+    }
 }
 
 /**
@@ -122,7 +127,9 @@ fun TrialScreen(deckId: String, section: String) {
     fun secondsFor(item: TrialItem): Int = if (!settings.pressure) 0 else when (item) {
         is TrialItem.Recall -> Pressure.seconds(item.r.term.definition + item.r.term.term, item.r.choices, item.r.format == Trials.Format.TYPE)
         is TrialItem.Ask -> Pressure.seconds(item.q.prompt, item.q.choices, false)
+        is TrialItem.Play -> 0
     }
+    val kit = remember(deck.id, section) { GameKit.forScope(deck, section = section) }
     fun start() {
         val plan = Trials.plan(deck, section, style, length, p)
         queue.clear()
@@ -132,6 +139,8 @@ fun TrialScreen(deckId: String, section: String) {
         mastered.clear()
         unique = queue.size
         termCount = plan.recalls.size
+        // A surprise round somewhere in the middle of a longer trial.
+        if (kit.usable && unique >= 6) queue.add(kotlin.random.Random.nextInt(unique / 3, unique * 2 / 3 + 1), TrialItem.Play(Game.entries.random()))
         at = 0
         hits = 0
         hurt = 0
@@ -152,6 +161,7 @@ fun TrialScreen(deckId: String, section: String) {
         val term = when (item) {
             is TrialItem.Recall -> item.r.term.term
             is TrialItem.Ask -> deck.term(item.q.term)?.term.orEmpty()
+            is TrialItem.Play -> ""
         }
         if (ok) {
             mastered[item.key] = true
@@ -165,6 +175,7 @@ fun TrialScreen(deckId: String, section: String) {
                 when (item) {
                     is TrialItem.Ask -> TrialItem.Ask(item.q.shuffledChoices())
                     is TrialItem.Recall -> TrialItem.Recall(Trials.retry(item.r, deck.terms, section, style))
+                    is TrialItem.Play -> item
                 }
             )
         }
@@ -183,7 +194,8 @@ fun TrialScreen(deckId: String, section: String) {
 
     Screen("Section Trial · $number", subtitle = section.substringAfter(' ')) {
         // The duel: the battle stage while the trial runs.
-        if (started && !done) BattleStage(bout, height = 204.dp) else Row(
+        val playing = started && !done && queue.getOrNull(at) is TrialItem.Play
+        if (playing) Unit else if (started && !done) BattleStage(bout, height = 204.dp) else Row(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 6.dp),
@@ -195,7 +207,7 @@ fun TrialScreen(deckId: String, section: String) {
                 Bar(hp, if (hp < 0.25f) Bad else BattleColor, height = 8.dp)
                 if (started && !done) {
                     Text(
-                        "${mastered.size} of $unique down" + if (queue.size > unique) " · ${queue.size - at} to go" else "",
+                        "${mastered.size} of $unique down" + if (queue.count { it !is TrialItem.Play } > unique) " · ${queue.size - at} to go" else "",
                         color = Faint, fontSize = 11.sp,
                     )
                 }
@@ -223,6 +235,19 @@ fun TrialScreen(deckId: String, section: String) {
                     label = "trial",
                 ) { i ->
                     val item = queue.getOrNull(i)
+                    if (item is TrialItem.Play) {
+                        MiniGame(item.game, kit, keeper, Modifier.fillMaxSize().padding(horizontal = 8.dp), quick = true) { won, _ ->
+                            if (won) {
+                                bout.charge()
+                                Fx.pop("🕹 Surprise round won! Special meter full", Gold, center = true)
+                                Stats.award(15)
+                            } else {
+                                Stats.award(5)
+                            }
+                            at++
+                        }
+                        return@AnimatedContent
+                    }
                     Column(
                         Modifier
                             .fillMaxSize()
@@ -238,7 +263,7 @@ fun TrialScreen(deckId: String, section: String) {
                         when (item) {
                             is TrialItem.Recall -> RecallCard(item.r, deck.terms, style, secondsFor(item), onAnswer = { ok -> answered(item, ok) }) { at++ }
                             is TrialItem.Ask -> AskCard(item.q, secondsFor(item), onAnswer = { ok -> answered(item, ok) }) { at++ }
-                            null -> {}
+                            is TrialItem.Play, null -> {}
                         }
                     }
                 }
@@ -344,8 +369,11 @@ private fun RecallCard(r: Trials.Recall, all: List<Term>, style: Int, timer: Int
     }
     if (timer > 0) {
         PressureBar(r, timer, result != null) {
-            late = true
-            answer(false)
+            // Time's up: a choice you'd already picked still counts; nothing picked is a miss.
+            if (picked >= 0 && r.format != Trials.Format.TYPE) answer(picked == r.answer) else {
+                late = true
+                answer(false)
+            }
         }
         if (late) Text("⏰ Time's up! The Gatekeeper strikes.", color = Bad, fontWeight = FontWeight.Bold, fontSize = 14.sp)
     }
@@ -372,14 +400,18 @@ private fun RecallCard(r: Trials.Recall, all: List<Term>, style: Int, timer: Int
         }
         if (r.format != Trials.Format.TYPE) {
             Spacer(Modifier.height(12.dp))
+            // Tap to pick (tap again to change your mind), then Check: a stray tap never costs you.
             r.choices.forEachIndexed { i, text ->
                 ChoiceRow(text = text, multi = false, picked = i == picked, checked = result != null, right = i == r.answer) {
-                    if (result == null) {
-                        picked = i
-                        answer(i == r.answer)
-                    }
+                    if (result == null) picked = i
                 }
                 Spacer(Modifier.height(8.dp))
+            }
+            if (result == null) {
+                BigButton(
+                    if (picked < 0) "Pick an answer" else "Check", { if (picked >= 0) answer(picked == r.answer) },
+                    Modifier.fillMaxWidth(), color = CardsColor, textColor = Ink, enabled = picked >= 0,
+                )
             }
         }
         when (result) {
@@ -524,6 +556,7 @@ private fun TrialDone(
                             Text(it.q.prompt, color = Paper, fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                             Text("✓ " + it.q.answer.mapNotNull { a -> it.q.choices.getOrNull(a) }.joinToString(" · "), color = Good, fontSize = 13.sp)
                         }
+                        is TrialItem.Play -> {}
                     }
                 }
             }

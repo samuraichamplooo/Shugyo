@@ -240,6 +240,14 @@ fun DeckScreen(deckId: String) {
                     ) { Nav.go(Route.Shop) }
                 }
             }
+            item {
+                Row(Modifier.enter(5), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ModeTile(
+                        "🕹", "Arcade", "Party minigames made from this set's key terms", BattleColor,
+                        badge = "${Game.entries.size} games", modifier = Modifier.weight(1f),
+                    ) { Nav.go(Route.Arcade(deck.id)) }
+                }
+            }
             if (deck.source.startsWith("http")) {
                 item {
                     Text(

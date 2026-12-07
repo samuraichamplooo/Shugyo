@@ -82,6 +82,8 @@ private sealed interface Page {
     /** Explain it to your partner in your own words; a good explanation charges the special move. */
     data object Teach : Page
     data class Check(val i: Int) : Page
+    /** A surprise minigame round in the middle of the spar. */
+    data class Play(val game: Game) : Page
     data object Done : Page
 }
 
@@ -110,14 +112,20 @@ fun LessonPlayer(deckId: String, index: Int) {
     val sensei = remember(deck.id, o.id) { Creatures.sensei(deck, o) }
     var wrong by remember(o.id) { mutableIntStateOf(0) }
     val questions = remember(deck, o) { deck.questionsFor(o).sortedBy { it.level }.take(3) }
+    val kit = remember(deck, o) { GameKit.forScope(deck, objectiveId = o.id) }
     val pages = remember(deck, o) {
+        // About half the spars have a surprise round, after one of the challenges.
+        val surprise = if (questions.size >= 2 && kit.usable && kotlin.random.Random.nextFloat() < 0.55f) kotlin.random.Random.nextInt(questions.size - 1) else -1
         buildList<Page> {
             add(Page.Intro)
             beats.indices.forEach { add(Page.Step(it)) }
             if (terms.isNotEmpty()) add(Page.Words)
             if (o.answer.isNotBlank()) add(Page.Answer)
             if (questions.isNotEmpty()) add(Page.Teach)
-            questions.indices.forEach { add(Page.Check(it)) }
+            questions.indices.forEach {
+                add(Page.Check(it))
+                if (it == surprise) add(Page.Play(Game.entries.random()))
+            }
             add(Page.Done)
         }
     }
@@ -205,6 +213,20 @@ fun LessonPlayer(deckId: String, index: Int) {
             modifier = Modifier.weight(1f),
             label = "lesson",
         ) { shown ->
+            val game = pages[shown.coerceIn(0, pages.size - 1)] as? Page.Play
+            if (game != null) {
+                MiniGame(game.game, kit, sensei, Modifier.fillMaxSize().padding(horizontal = 8.dp), quick = true) { won, _ ->
+                    if (won) {
+                        bout.charge()
+                        Fx.pop("🕹 Surprise round won! Special meter full", Gold, center = true)
+                        Stats.award(15)
+                    } else {
+                        Stats.award(5)
+                    }
+                    if (page == shown) page++
+                }
+                return@AnimatedContent
+            }
             Column(
                 Modifier
                     .fillMaxSize()
@@ -237,6 +259,7 @@ fun LessonPlayer(deckId: String, index: Int) {
                         }
                     }
                     Page.Done -> DoneCard(o, sensei, passed, right, questions.size)
+                    is Page.Play -> {}
                 }
             }
         }
@@ -296,6 +319,7 @@ fun LessonPlayer(deckId: String, index: Int) {
                 else -> BigButton(
                     when {
                         isCheck && !checked -> "Answer to continue"
+                        current is Page.Play -> "Skip round →"
                         current == Page.Intro -> "Let's go →"
                         current == Page.Teach -> "On to the spar →"
                         else -> "Next →"
