@@ -236,7 +236,7 @@ fun TrialScreen(deckId: String, section: String) {
                 ) { i ->
                     val item = queue.getOrNull(i)
                     if (item is TrialItem.Play) {
-                        MiniGame(item.game, kit, keeper, Modifier.fillMaxSize().padding(horizontal = 8.dp), quick = true) { won, _ ->
+                        MiniGame(item.game, kit, keeper, Modifier.fillMaxSize().padding(horizontal = 8.dp), quick = true) { won, _, _ ->
                             if (won) {
                                 bout.charge()
                                 Fx.pop("🕹 Surprise round won! Special meter full", Gold, center = true)

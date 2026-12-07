@@ -222,7 +222,7 @@ fun LessonPlayer(deckId: String, index: Int) {
         ) { shown ->
             val game = pages[shown.coerceIn(0, pages.size - 1)] as? Page.Play
             if (game != null) {
-                MiniGame(game.game, kit, sensei, Modifier.fillMaxSize().padding(horizontal = 8.dp), quick = true) { won, _ ->
+                MiniGame(game.game, kit, sensei, Modifier.fillMaxSize().padding(horizontal = 8.dp), quick = true) { won, _, _ ->
                     if (won) {
                         bout.charge()
                         Fx.pop("🕹 Surprise round won! Special meter full", Gold, center = true)

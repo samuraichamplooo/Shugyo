@@ -42,15 +42,15 @@ fun ArcadeScreen(deckId: String) {
     val game = playing
     if (game != null) {
         Screen(game.title, onBack = { playing = null }, subtitle = deck.title) {
-            MiniGame(game, kit, foe, Modifier.weight(1f).navigationBarsPadding(), again = true) { won, score ->
-                val best = ArcadeScores.save(deck.id, game, score, won)
+            MiniGame(game, kit, foe, Modifier.weight(1f).navigationBarsPadding(), again = true) { won, score, stars ->
+                val best = ArcadeScores.save(deck.id, game, score, stars)
                 if (won) {
                     Stats.award(20)
                     Bag.earn(5, "🕹 ${game.title} win")
                 } else {
-                    Stats.award(score * 2)
+                    Stats.award((score / 50).coerceAtMost(15))
                 }
-                if (best && score > 0) Fx.pop("🏆 New best: $score!", Gold, center = true)
+                if (best && score > 0) Fx.pop("🏆 New best: ${"%,d".format(score)}!", Gold, center = true)
                 saved++
                 playing = null
             }
@@ -68,7 +68,7 @@ fun ArcadeScreen(deckId: String) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                "Party games made from this set's key terms. Quick, a little chaotic, and every point is a term you recognized.",
+                "Recall games made from this set's key terms. You pull each answer from memory first, so every point is a term you actually know. The ones you miss most come up more.",
                 color = Soft, fontSize = 14.sp, lineHeight = 19.sp,
             )
             if (!kit.usable) {
@@ -78,7 +78,7 @@ fun ArcadeScreen(deckId: String) {
             }
             Game.entries.forEach { g ->
                 val best = remember(saved) { ArcadeScores.best(deck.id, g) }
-                val wins = remember(saved) { ArcadeScores.wins(deck.id, g) }
+                val stars = remember(saved) { ArcadeScores.stars(deck.id, g) }
                 InkCard(
                     Modifier.fillMaxWidth(),
                     border = BattleColor.copy(alpha = 0.35f),
@@ -94,12 +94,12 @@ fun ArcadeScreen(deckId: String) {
                     }
                     Spacer(Modifier.padding(top = 8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Pill(if (best > 0) "best $best/${g.goal}" else "new", Gold)
-                        if (wins > 0) Pill("🏆 ×$wins", Good)
+                        Pill(if (best > 0) "best ${"%,d".format(best)}" else "new", Gold)
+                        if (stars > 0) Pill("⭐".repeat(stars), Gold)
                     }
                 }
             }
-            Text("A win: +20 XP and 5 🪙. Surprise rounds also pop up in dojo spars and Section Trials.", color = Faint, fontSize = 12.sp)
+            Text("A win: +20 XP and 5 🪙. Shorter surprise rounds also pop up in dojo spars and Section Trials.", color = Faint, fontSize = 12.sp)
             Spacer(Modifier.navigationBarsPadding())
         }
     }

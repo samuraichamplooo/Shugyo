@@ -68,6 +68,19 @@ import dev.shugyo.game.Creatures
 import dev.shugyo.game.Sound
 import dev.shugyo.game.Species
 import kotlinx.coroutines.delay
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
+import dev.shugyo.data.Store
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -82,24 +95,58 @@ import kotlin.random.Random
 
 // ================================================================ what the games are about
 
-/** One thing to recognize: an [answer] (a key term) and its [clue] (what it means). */
-class Clue(val answer: String, val clue: String)
+/** One thing to recall: an [answer] (a key term), its [clue] (what it means), and how much you need it ([weight]). */
+class Clue(val answer: String, val clue: String, val weight: Float = 1f)
 
-/** The material for a game: clues from the key terms (or, short of those, the questions). */
+/** The material for a game: clues from the key terms (or, short of those, the questions), weighted toward your weak spots. */
 class GameKit(val clues: List<Clue>) {
     val usable get() = clues.size >= 3
-    fun pick(not: Clue? = null): Clue = clues.filter { it !== not }.ifEmpty { clues }.random()
-    fun decoys(c: Clue, n: Int): List<String> = clues.filter { it.answer != c.answer }.shuffled().take(n).map { it.answer }
+    private val recent = ArrayDeque<String>()
+
+    /** A term to play, favoring the ones you find hardest and not repeating the last few. */
+    fun pick(not: Clue? = null, from: List<Clue> = clues): Clue {
+        val base = from.filter { it !== not }.ifEmpty { from }
+        val pool = base.filter { it.answer !in recent }.ifEmpty { base }
+        var r = Random.nextFloat() * pool.sumOf { it.weight.toDouble() }.toFloat()
+        var c = pool.last()
+        for (x in pool) {
+            r -= x.weight
+            if (r <= 0f) {
+                c = x
+                break
+            }
+        }
+        recent.addLast(c.answer)
+        while (recent.size > (clues.size - 2).coerceIn(0, 4)) recent.removeFirst()
+        return c
+    }
+
+    fun decoys(c: Clue, n: Int): List<String> = clues.filter { !it.answer.equals(c.answer, true) }.shuffled().take(n).map { it.answer }
+
+    /** [n] different terms for one round, favoring the hard ones. */
+    fun deal(n: Int): List<Clue> {
+        val left = clues.toMutableList()
+        val out = ArrayList<Clue>()
+        repeat(min(n, clues.size)) {
+            val c = pick(from = left)
+            left.remove(c)
+            out.add(c)
+        }
+        return out
+    }
+
+    /** Just the terms short enough to spell out (all of them if too few are). */
+    fun spellable(): GameKit = GameKit(clues.filter { it.answer.count(Char::isLetterOrDigit) in 2..22 }.let { if (it.size >= 3) it else clues })
 
     companion object {
         private fun cut(s: String, n: Int): String {
-            val t = s.replace(Regex("\\s+"), " ").trim()
+            val t = s.replace(Regex("\\s+"), " ").replace("**", "").trim()
             if (t.length <= n) return t
             return t.take(n).substringBeforeLast(' ').ifBlank { t.take(n) } + "…"
         }
 
-        fun of(terms: List<Term>, questions: List<Question>): GameKit {
-            val list = terms.map { t -> Clue(Trials.mainName(t), cut(t.simple.ifBlank { t.definition }, 120)) }
+        fun of(terms: List<Term>, questions: List<Question>, weight: (Term) -> Float = { 1f }): GameKit {
+            val list = terms.map { t -> Clue(Trials.mainName(t), cut(t.simple.ifBlank { t.definition }, 130), weight(t)) }
                 .filter { it.answer.isNotBlank() && it.clue.isNotBlank() }
                 .distinctBy { it.answer.lowercase() }
                 .toMutableList()
@@ -108,13 +155,13 @@ class GameKit(val clues: List<Clue>) {
                     if (q.isMulti || q.answer.size != 1) continue
                     val a = q.choices.getOrNull(q.answer.first()) ?: continue
                     if (a.length > 40 || list.any { it.answer.equals(a, true) }) continue
-                    list.add(Clue(a, cut(q.prompt, 120)))
+                    list.add(Clue(a, cut(q.prompt, 130)))
                 }
             }
             return GameKit(list)
         }
 
-        /** For a lesson, a section or the whole set. */
+        /** For a lesson, a section or the whole set. Terms you've missed or haven't learned yet come up more. */
         fun forScope(deck: Deck, objectiveId: String? = null, section: String? = null): GameKit {
             val objectives = when {
                 objectiveId != null -> deck.objectives.filter { it.id == objectiveId }
@@ -131,61 +178,155 @@ class GameKit(val clues: List<Clue>) {
                 qs = (qs + more.flatMap { deck.questionsFor(it) }).distinctBy { it.id }
             }
             if (terms.size < 4) terms = deck.terms
-            return of(terms, qs)
+            val p = Store.progress(deck.id)
+            val missed = deck.questions.groupBy { it.term }.mapValues { (_, list) -> list.sumOf { p.qWrong[it.id] ?: 0 } }
+            return of(terms, qs) { t ->
+                val cs = p.cards["t:${t.id}"]
+                var w = if (cs == null) 1.6f else 1f + cs.lapses * 0.8f + (if (cs.box <= 1) 1f else 0f) - (if (cs.box >= 4) 0.5f else 0f)
+                w += (missed[t.id] ?: 0) * 0.6f
+                w.coerceIn(0.4f, 6f)
+            }
         }
     }
 }
 
-/** Your best score in each minigame, per study set. */
+/** Your best score and stars in each minigame, per study set. */
 object ArcadeScores {
-    private val sp get() = dev.shugyo.App.instance.getSharedPreferences("arcade", android.content.Context.MODE_PRIVATE)
+    private val sp get() = dev.shugyo.App.instance.getSharedPreferences("arcade2", android.content.Context.MODE_PRIVATE)
     fun best(deckId: String, game: Game) = sp.getInt("$deckId:${game.name}", 0)
-    fun wins(deckId: String, game: Game) = sp.getInt("$deckId:${game.name}:wins", 0)
+    fun stars(deckId: String, game: Game) = sp.getInt("$deckId:${game.name}:stars", 0)
 
-    /** Saves a result; true if it's a new best. */
-    fun save(deckId: String, game: Game, score: Int, won: Boolean): Boolean {
+    /** Saves a result; true if it's a new best score. */
+    fun save(deckId: String, game: Game, score: Int, stars: Int): Boolean {
         val old = best(deckId, game)
         sp.edit().apply {
             if (score > old) putInt("$deckId:${game.name}", score)
-            if (won) putInt("$deckId:${game.name}:wins", wins(deckId, game) + 1)
+            if (stars > stars(deckId, game)) putInt("$deckId:${game.name}:stars", stars)
         }.apply()
         return score > old
     }
 }
 
-/** The minigames, inspired by old-school party games. */
-enum class Game(val title: String, val emoji: String, val how: String, val goal: Int, val seconds: Int, val hearts: Int) {
-    SLASH("Term Slash", "🗡️", "Term orbs fly up. Swipe through the ones that match the clue at the top. Slice a wrong one and you lose a heart.", 6, 50, 3),
-    RAIN("Orb Rain", "🌧️", "Drag your partner left and right to catch the falling term that matches the clue. Dodge the wrong ones and the bombs.", 6, 50, 3),
-    POTATO("Hot Potato", "💣", "The bomb is lit! Is the statement right? Swipe or tap True / False to throw the bomb back. Wrong answers burn the fuse faster. Don't be holding it when it blows!", 2, 0, 2),
-    TAIL("Tail Chase", "🐍", "Swipe to steer. Eat the term that matches the clue and grow. Wrong terms, walls and your own tail cost a heart.", 5, 70, 3),
-    SUMO("Sumo Roll", "🥋", "Drag anywhere to roll onto the pad with the right term. Wrong pads zap you. The Sensei will try to bump you out of the ring, so knock it out first for a bonus point!", 5, 70, 3),
+/** The minigames: recall first (you produce the answer), then the fun. */
+enum class Game(
+    val title: String,
+    val emoji: String,
+    val how: String,
+    val goal: Int,
+    val seconds: Int,
+    val hearts: Int,
+    val quickGoal: Int,
+    val quickSeconds: Int,
+) {
+    SPELL(
+        "Blade Spell", "🗡️",
+        "Read the clue, then spell its term: slice the tiles in order as they fly up. Stuck? Hints show up (first letters, then the right tile glows), but the fewer you use, the more you score. A wrong slice costs a heart.",
+        5, 100, 4, 2, 60,
+    ),
+    RUN(
+        "Ninja Run", "🏃",
+        "Swipe ← → to switch lanes, ↑ to jump logs, ↓ to slide under banners. Each gate's doors show only first letters at first: recall the term from the clue and get in its lane before the words appear for triple points. Run through the right door!",
+        6, 0, 3, 3, 0,
+    ),
+    MEMORY(
+        "Memory Flip Duel", "🃏",
+        "You and the Sensei take turns flipping two cards. Match a term with its meaning to win the pair and strike the Sensei, then go again. Remember where everything is: the Sensei does!",
+        6, 0, 0, 4, 0,
+    ),
 }
 
-/** A game's running score: points toward the goal, hearts, the current clue, and how it ended. */
-class GameCtl(val goal: Int, hearts: Int) {
-    var score by mutableIntStateOf(0)
-    var hearts by mutableIntStateOf(hearts)
+/** Floating "+300 ×2" text when something happens. */
+class Popup(val at: Long, val text: String, val label: String, val good: Boolean)
+
+/** A game's running state: points, combo, hearts, the clue being asked, and how it ended. */
+class GameCtl(val goal: Int, val maxHearts: Int, private val autoWin: Boolean = true) {
+    var points by mutableIntStateOf(0)
+    var solved by mutableIntStateOf(0)
+    var combo by mutableIntStateOf(0)
+    var bestCombo by mutableIntStateOf(0)
+    var hearts by mutableIntStateOf(maxHearts)
+    /** Slips and hints: fewer means more stars. */
+    var flaws = 0
     var clue by mutableStateOf<Clue?>(null)
+    /** A new clue is up: play waits while you read it. */
+    var reading by mutableStateOf(false)
+    var askId by mutableIntStateOf(0)
+    var readMs = 3000L
     var won by mutableStateOf<Boolean?>(null)
     var flash by mutableStateOf<Pair<Long, Boolean>?>(null)
-
-    fun point() {
-        if (won != null) return
-        score++
-        flash = now() to true
-        Sound.play(Sound.Fx.RIGHT, 0.8f)
-        Fx.view?.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-        if (score >= goal) won = true
+    var shake by mutableIntStateOf(0)
+    var popup by mutableStateOf<Popup?>(null)
+    /** A game can rate itself (the duel goes by its margin). */
+    var stars: Int? = null
+    /** Terms to look at again: ones you slipped on or needed hints for. */
+    val review = LinkedHashMap<String, Clue>()
+    val mult get() = when {
+        combo >= 10 -> 4
+        combo >= 6 -> 3
+        combo >= 3 -> 2
+        else -> 1
     }
 
-    fun hurt() {
+    /** Puts up a new clue. Play pauses while you read it (longer clues get longer). */
+    fun ask(c: Clue) {
+        clue = c
+        readMs = (1500L + c.clue.length * 45L).coerceIn(2500L, 7500L)
+        askId++
+        reading = true
+    }
+
+    /** You recalled a term, using [hints] (0 = from memory alone). */
+    fun solve(c: Clue, hints: Int = 0, bonus: Int = 0, label: String = "") {
         if (won != null) return
-        hearts--
+        solved++
+        val before = mult
+        if (hints == 0) combo++
+        bestCombo = max(bestCombo, combo)
+        if (hints > 0) review[c.answer] = c
+        val got = ((when (hints) {
+            0 -> 100
+            1 -> 60
+            else -> 30
+        }) + bonus) * mult
+        points += got
+        popup = Popup(now(), "+$got" + if (mult > 1) " ×$mult" else "", label, true)
+        flash = now() to true
+        Sound.play(Sound.Fx.RIGHT, 0.8f)
+        if (mult > before) Sound.play(Sound.Fx.CHARGE, 0.6f, 1f + mult * 0.15f)
+        Fx.view?.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        if (autoWin && solved >= goal) won = true
+    }
+
+    /** A little something on the side (coins, a correct tile). */
+    fun bit(pts: Int) {
+        if (won == null) points += pts * mult
+    }
+
+    fun hinted() {
+        flaws++
+    }
+
+    /** A mistake: the combo breaks; [heart] says whether it costs one. [c] goes on the review list. */
+    fun slip(c: Clue?, heart: Boolean = true, label: String = "") {
+        if (won != null) return
+        combo = 0
+        flaws++
+        c?.let { review[it.answer] = it }
         flash = now() to false
+        shake++
+        if (label.isNotEmpty()) popup = Popup(now(), label, "", false)
         Sound.play(Sound.Fx.HURT, 0.8f)
         Fx.view?.performHapticFeedback(HapticFeedbackConstants.REJECT)
-        if (hearts <= 0) won = false
+        if (heart && maxHearts > 0) {
+            hearts--
+            if (hearts <= 0) won = false
+        }
+    }
+
+    fun starCount(): Int = stars ?: if (won != true) 0 else when {
+        flaws == 0 -> 3
+        flaws <= 2 -> 2
+        else -> 1
     }
 }
 
@@ -194,8 +335,8 @@ private fun now() = android.os.SystemClock.uptimeMillis()
 // ================================================================ the shell
 
 /**
- * A minigame from start to finish: how to play, 3-2-1-GO, the game with its hearts, score and timer,
- * then the result. [onDone] gets whether you won and your score.
+ * A minigame from start to finish: how to play, 3-2-1-GO, the game (each clue opens with time to read it),
+ * then the result with stars and the terms worth reviewing.
  */
 @Composable
 fun MiniGame(
@@ -206,14 +347,14 @@ fun MiniGame(
     again: Boolean = false,
     /** A surprise round in a spar or trial: a shorter goal and clock. */
     quick: Boolean = false,
-    onDone: (Boolean, Int) -> Unit,
+    /** Whether you won, your points and your stars (0–3). */
+    onDone: (Boolean, Int, Int) -> Unit,
 ) {
-    val goal = if (!quick) game.goal else if (game == Game.POTATO) 1 else game.goal - 2
-    val maxHearts = if (quick && game == Game.POTATO) 1 else game.hearts
-    val seconds = if (quick) (game.seconds * 3) / 4 else game.seconds
+    val goal = if (quick) game.quickGoal else game.goal
+    val seconds = if (quick) game.quickSeconds else game.seconds
     var phase by remember(game) { mutableIntStateOf(0) } // 0 how-to, 1 countdown, 2 play, 3 result
     var run by remember(game) { mutableIntStateOf(0) }
-    val ctl = remember(game, run) { GameCtl(goal, maxHearts).also { it.clue = kit.pick() } }
+    val ctl = remember(game, run) { GameCtl(goal, game.hearts, autoWin = game != Game.MEMORY) }
     androidx.compose.runtime.DisposableEffect(Unit) {
         Sound.battleStart("battle")
         onDispose { Sound.battleEnd() }
@@ -227,67 +368,119 @@ fun MiniGame(
             for (c in 3 downTo 1) {
                 count = c
                 Sound.play(Sound.Fx.BLIP_FOE, 0.8f, 1.3f)
-                delay(600)
+                delay(550)
             }
             count = 0
             Sound.play(Sound.Fx.VS)
-            delay(400)
+            delay(380)
             phase = 2
         }
         if (phase == 2 && seconds > 0) {
+            // The clock only runs while you're playing, not while you read a clue.
             while (ctl.won == null && left > 0) {
                 delay(1000)
-                if (ctl.won == null) left--
-                if (left in 1..5) Sound.play(Sound.Fx.BLIP_FOE, 0.6f, 1.7f)
+                if (ctl.won == null && !ctl.reading) {
+                    left--
+                    if (left in 1..5) Sound.play(Sound.Fx.BLIP_FOE, 0.6f, 1.7f)
+                }
             }
             if (ctl.won == null) ctl.won = false
         }
     }
     LaunchedEffect(ctl.won) {
         val w = ctl.won ?: return@LaunchedEffect
-        delay(700)
+        delay(900)
         Sound.play(if (w) Sound.Fx.WIN else Sound.Fx.KO)
         phase = 3
     }
+    val shake = remember { Animatable(0f) }
+    LaunchedEffect(ctl.shake) {
+        if (ctl.shake == 0) return@LaunchedEffect
+        shake.snapTo(1f)
+        shake.animateTo(0f, tween(320))
+    }
     Column(modifier.fillMaxSize()) {
-        if (phase == 2 || phase == 1) {
-            // Hearts, score, time, and the clue.
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("❤️".repeat(ctl.hearts.coerceAtLeast(0)) + "🖤".repeat((maxHearts - ctl.hearts).coerceAtLeast(0)), fontSize = 16.sp)
-                Spacer(Modifier.weight(1f))
-                Text("${game.emoji} ${ctl.score}/$goal", color = Gold, fontWeight = FontWeight.Black, fontSize = 16.sp)
-                if (seconds > 0) {
-                    Spacer(Modifier.width(12.dp))
-                    Text("⏱ ${left}s", color = if (left <= 10) Bad else Paper, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                }
-            }
-            if (seconds > 0) Bar(left.toFloat() / seconds, if (left <= 10) Bad else Good, Modifier.padding(horizontal = 12.dp), height = 4.dp)
-            if (game != Game.POTATO) ClueBanner(ctl)
+        if (phase == 1 || phase == 2) {
+            Hud(game, ctl, goal, seconds, left)
+            if (game != Game.MEMORY) ClueBanner(ctl)
         }
-        Box(Modifier.weight(1f).fillMaxWidth().padding(8.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF14101C))) {
+        Box(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(8.dp)
+                .graphicsLayer { translationX = sin(shake.value * 28f) * 10f * density * shake.value }
+                .clip(RoundedCornerShape(20.dp))
+                .background(Brush.verticalGradient(listOf(Color(0xFF1E1830), Color(0xFF110D1A)))),
+        ) {
             when (phase) {
-                0 -> HowTo(game, goal, seconds, maxHearts, quick) { phase = 1 }
+                0 -> HowTo(game, goal, seconds, quick) { phase = 1 }
                 1, 2 -> {
-                    val playing = phase == 2 && ctl.won == null
+                    val active = phase == 2 && ctl.won == null && !ctl.reading
                     key(run) {
                         when (game) {
-                            Game.SLASH -> TermSlash(kit, ctl, playing)
-                            Game.RAIN -> OrbRain(kit, ctl, playing, partner)
-                            Game.POTATO -> HotPotato(kit, ctl, playing, partner, sensei)
-                            Game.TAIL -> TailChase(kit, ctl, playing, partner.first.element.main)
-                            Game.SUMO -> SumoRoll(kit, ctl, playing, partner, sensei)
+                            Game.SPELL -> BladeSpell(kit, ctl, active)
+                            Game.RUN -> NinjaRun(kit, ctl, active, partner)
+                            Game.MEMORY -> MemoryDuel(kit, ctl, active, partner, sensei, goal)
                         }
                     }
-                    if (phase == 1) Countdown(count)
                     HitFlash(ctl)
+                    PopupLayer(ctl)
+                    if (phase == 1) Countdown(count)
+                    if (phase == 2 && ctl.reading && ctl.won == null) ReadCard(ctl)
                 }
-                else -> Result(game, ctl, goal, again, onAgain = {
+                else -> Result(game, ctl, again, onAgain = {
                     run++
                     left = seconds
                     phase = 1
-                }) { onDone(ctl.won == true, ctl.score) }
+                }) { onDone(ctl.won == true, ctl.points, ctl.starCount()) }
             }
         }
+    }
+}
+
+@Composable
+private fun Hud(game: Game, ctl: GameCtl, goal: Int, seconds: Int, left: Int) {
+    val shown by androidx.compose.animation.core.animateIntAsState(ctl.points, tween(450), label = "points")
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (ctl.maxHearts > 0) {
+            Text("❤️".repeat(ctl.hearts.coerceAtLeast(0)) + "🖤".repeat((ctl.maxHearts - ctl.hearts).coerceAtLeast(0)), fontSize = 15.sp)
+            Spacer(Modifier.width(8.dp))
+        }
+        if (ctl.combo >= 2) ComboBadge(ctl)
+        Spacer(Modifier.weight(1f))
+        Text("%,d".format(shown), color = Gold, fontWeight = FontWeight.Black, fontSize = 18.sp)
+        if (game != Game.MEMORY) {
+            Spacer(Modifier.width(10.dp))
+            Text("${game.emoji} ${ctl.solved}/$goal", color = Paper, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        }
+        if (seconds > 0) {
+            Spacer(Modifier.width(10.dp))
+            Text("⏱ ${left}s", color = if (left <= 10) Bad else Paper, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        }
+    }
+    if (seconds > 0) Bar(left.toFloat() / seconds, if (left <= 10) Bad else Good, Modifier.padding(horizontal = 12.dp), height = 4.dp)
+}
+
+@Composable
+private fun ComboBadge(ctl: GameCtl) {
+    val pulse = remember { Animatable(1f) }
+    LaunchedEffect(ctl.combo) {
+        pulse.snapTo(1.35f)
+        pulse.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.4f, stiffness = 500f))
+    }
+    val hot = ctl.mult >= 3
+    Box(
+        Modifier
+            .graphicsLayer {
+                scaleX = pulse.value
+                scaleY = pulse.value
+            }
+            .clip(RoundedCornerShape(50))
+            .background(Brush.horizontalGradient(if (hot) listOf(Color(0xFFFF5A1F), Color(0xFFFFB020)) else listOf(Color(0xFF6C4BD8), Color(0xFFB06BFF))))
+            .padding(horizontal = 10.dp, vertical = 3.dp),
+    ) {
+        Text((if (hot) "🔥 " else "⚡ ") + "${ctl.combo} combo" + if (ctl.mult > 1) " ×${ctl.mult}" else "", color = Color.White, fontWeight = FontWeight.Black, fontSize = 12.sp)
     }
 }
 
@@ -302,15 +495,58 @@ private fun ClueBanner(ctl: GameCtl) {
             .background(Paper)
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        Text("FIND THE TERM FOR", color = Ink.copy(alpha = 0.55f), fontSize = 10.sp, fontWeight = FontWeight.Black, lineHeight = 12.sp)
+        Text("THE CLUE", color = Ink.copy(alpha = 0.55f), fontSize = 10.sp, fontWeight = FontWeight.Black, lineHeight = 12.sp)
         Text(c.clue, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, lineHeight = 18.sp, maxLines = 4)
     }
 }
 
+/** Time to read a new clue before play goes on. Tap when you're ready. */
 @Composable
-private fun HowTo(game: Game, goal: Int, seconds: Int, hearts: Int, quick: Boolean, onStart: () -> Unit) {
+private fun ReadCard(ctl: GameCtl) {
+    val c = ctl.clue ?: return
+    val prog = remember(ctl.askId) { Animatable(0f) }
+    val enter = remember(ctl.askId) { Animatable(0f) }
+    LaunchedEffect(ctl.askId) {
+        launch { enter.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.6f, stiffness = 300f)) }
+        prog.animateTo(1f, tween(ctl.readMs.toInt(), easing = LinearEasing))
+        ctl.reading = false
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.6f))
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { ctl.reading = false },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .padding(20.dp)
+                .graphicsLayer {
+                    val s = 0.85f + 0.15f * enter.value
+                    scaleX = s
+                    scaleY = s
+                    alpha = enter.value.coerceIn(0f, 1f)
+                }
+                .clip(RoundedCornerShape(20.dp))
+                .background(Paper)
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("📜 READ THE CLUE", color = Ink.copy(alpha = 0.6f), fontWeight = FontWeight.Black, fontSize = 12.sp, letterSpacing = 1.5.sp)
+            Spacer(Modifier.height(10.dp))
+            Text(c.clue, color = Ink, fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(16.dp))
+            Bar(prog.value, Gold, Modifier.fillMaxWidth(), height = 6.dp)
+            Spacer(Modifier.height(8.dp))
+            Text("Think of the term… tap when you're ready", color = Ink.copy(alpha = 0.5f), fontSize = 12.sp)
+        }
+    }
+}
+
+@Composable
+private fun HowTo(game: Game, goal: Int, seconds: Int, quick: Boolean, onStart: () -> Unit) {
     Column(
-        Modifier.fillMaxSize().padding(20.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -325,11 +561,12 @@ private fun HowTo(game: Game, goal: Int, seconds: Int, hearts: Int, quick: Boole
         Spacer(Modifier.height(10.dp))
         Text(game.how, color = Soft, fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.Center)
         Spacer(Modifier.height(10.dp))
-        Text(
-            "Goal: $goal " + (if (game == Game.POTATO) (if (goal == 1) "round" else "rounds") else "points") + (if (seconds > 0) " in $seconds s" else "") +
-                " · $hearts " + (if (hearts == 1) "heart" else "hearts"),
-            color = Gold, fontWeight = FontWeight.Bold, fontSize = 14.sp,
-        )
+        val what = when (game) {
+            Game.MEMORY -> "$goal pairs · win more than the Sensei"
+            else -> "Goal: $goal terms" + (if (seconds > 0) " in $seconds s" else "") + " · ${game.hearts} hearts"
+        }
+        Text(what, color = Gold, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        Text("Every clue gives you time to read it first.", color = Faint, fontSize = 12.sp)
         Spacer(Modifier.height(20.dp))
         BigButton("▶ Start", onStart, Modifier.fillMaxWidth(), color = Gold, textColor = Ink)
     }
@@ -338,7 +575,7 @@ private fun HowTo(game: Game, goal: Int, seconds: Int, hearts: Int, quick: Boole
 @Composable
 private fun Countdown(n: Int) {
     val a = remember(n) { Animatable(0f) }
-    LaunchedEffect(n) { a.animateTo(1f, tween(550)) }
+    LaunchedEffect(n) { a.animateTo(1f, tween(500)) }
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)), contentAlignment = Alignment.Center) {
         Text(
             if (n > 0) "$n" else "GO!", color = if (n > 0) Paper else Gold, fontWeight = FontWeight.Black, fontSize = 84.sp,
@@ -352,28 +589,117 @@ private fun Countdown(n: Int) {
     }
 }
 
-/** A quick green or red wash when you score or get hurt. */
+/** A quick green or red wash when you score or slip. */
 @Composable
 private fun HitFlash(ctl: GameCtl) {
     val f = ctl.flash ?: return
     val a = remember(f.first) { Animatable(1f) }
-    LaunchedEffect(f.first) { a.animateTo(0f, tween(350)) }
-    Box(Modifier.fillMaxSize().graphicsLayer { alpha = a.value * 0.35f }.background(if (f.second) Good else Bad))
+    LaunchedEffect(f.first) { a.animateTo(0f, tween(380)) }
+    Box(
+        Modifier.fillMaxSize().graphicsLayer { alpha = a.value * 0.3f }
+            .background(Brush.radialGradient(listOf(Color.Transparent, if (f.second) Good else Bad))),
+    )
+}
+
+/** "+300 ×2" rising out of the action. */
+@Composable
+private fun PopupLayer(ctl: GameCtl) {
+    val p = ctl.popup ?: return
+    val a = remember(p.at) { Animatable(0f) }
+    LaunchedEffect(p.at) { a.animateTo(1f, tween(1000)) }
+    if (a.value >= 1f) return
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(
+            Modifier
+                .padding(top = 70.dp)
+                .graphicsLayer {
+                    translationY = -50f * density * a.value
+                    alpha = (1f - a.value * a.value).coerceIn(0f, 1f)
+                    val pop = if (a.value < 0.15f) 0.6f + a.value / 0.15f * 0.6f else 1.2f - (a.value - 0.15f) * 0.25f
+                    scaleX = pop
+                    scaleY = pop
+                },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (p.label.isNotEmpty()) Outlined(p.label, Gold, 24)
+            Outlined(p.text, if (p.good) Color.White else Bad, if (p.good) 30 else 24)
+        }
+    }
+}
+
+/** Big comic text with a dark outline, readable on anything. */
+@Composable
+private fun Outlined(text: String, color: Color, size: Int) {
+    Box {
+        Text(
+            text, color = Color(0xFF1A0E22), fontWeight = FontWeight.Black, fontSize = size.sp,
+            style = TextStyle(drawStyle = Stroke(width = size * 0.35f, join = androidx.compose.ui.graphics.StrokeJoin.Round)),
+        )
+        Text(text, color = color, fontWeight = FontWeight.Black, fontSize = size.sp)
+    }
 }
 
 @Composable
-private fun Result(game: Game, ctl: GameCtl, goal: Int, again: Boolean, onAgain: () -> Unit, onDone: () -> Unit) {
+private fun Result(game: Game, ctl: GameCtl, again: Boolean, onAgain: () -> Unit, onDone: () -> Unit) {
     val won = ctl.won == true
+    val stars = ctl.starCount()
+    val shown by androidx.compose.animation.core.animateIntAsState(ctl.points, tween(900), label = "total")
     Column(
-        Modifier.fillMaxSize().padding(20.dp),
-        verticalArrangement = Arrangement.Center,
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(if (won) "🏆" else "💥", fontSize = 64.sp, modifier = Modifier.popOn(ctl.score))
-        Text(if (won) "You win!" else "So close!", color = if (won) Gold else Paper, fontWeight = FontWeight.Black, fontSize = 30.sp)
-        Spacer(Modifier.height(6.dp))
-        Text("${game.title}: ${ctl.score}/$goal", color = Soft, fontSize = 16.sp)
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (i in 0 until 3) {
+                val a = remember { Animatable(0f) }
+                LaunchedEffect(Unit) {
+                    delay(250L + i * 280L)
+                    if (i < stars) Sound.play(Sound.Fx.COIN, 0.7f, 1f + i * 0.15f)
+                    a.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.45f, stiffness = 380f))
+                }
+                Text(
+                    if (i < stars) "⭐" else "☆", fontSize = 44.sp, color = if (i < stars) Gold else Faint,
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = a.value
+                        scaleY = a.value
+                        rotationZ = (1 - a.value) * -40f
+                    },
+                )
+            }
+        }
+        Text(
+            when {
+                stars == 3 -> "Flawless!"
+                won -> "You win!"
+                else -> "So close!"
+            },
+            color = if (won) Gold else Paper, fontWeight = FontWeight.Black, fontSize = 30.sp,
+        )
+        Text("%,d points".format(shown), color = Paper, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        val line = buildList {
+            if (game != Game.MEMORY) add("${ctl.solved} terms recalled")
+            if (ctl.bestCombo >= 2) add("best combo ${ctl.bestCombo}")
+        }.joinToString(" · ")
+        if (line.isNotEmpty()) Text(line, color = Soft, fontSize = 14.sp)
+        if (ctl.review.isNotEmpty()) {
+            Spacer(Modifier.height(16.dp))
+            Text("📌 WORTH ANOTHER LOOK", color = Faint, fontWeight = FontWeight.Black, fontSize = 12.sp, letterSpacing = 1.sp, modifier = Modifier.align(Alignment.Start))
+            Spacer(Modifier.height(6.dp))
+            ctl.review.values.take(6).forEach { c ->
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 3.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.06f))
+                        .padding(10.dp),
+                ) {
+                    Text(c.answer, color = termColor(c.answer), fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text(c.clue, color = Soft, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 3)
+                }
+            }
+        }
+        Spacer(Modifier.height(20.dp))
         if (again) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GhostButton("Play again", onAgain, Modifier.weight(1f))
@@ -387,60 +713,45 @@ private fun Result(game: Game, ctl: GameCtl, goal: Int, again: Boolean, onAgain:
 
 // ================================================================ drawing helpers
 
-private fun label(tm: TextMeasurer, s: String, maxW: Float, sp: Float, color: Color = Color.White, lines: Int = 3): TextLayoutResult =
+private fun label(tm: TextMeasurer, s: String, maxW: Float, sp: Float, color: Color = Color.White, lines: Int = 3, weight: FontWeight = FontWeight.Bold): TextLayoutResult =
     tm.measure(
         text = s,
-        style = TextStyle(color = color, fontSize = sp.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, lineHeight = (sp * 1.15f).sp),
+        style = TextStyle(color = color, fontSize = sp.sp, fontWeight = weight, textAlign = TextAlign.Center, lineHeight = (sp * 1.15f).sp),
         maxLines = lines,
         constraints = Constraints(maxWidth = maxW.roundToInt().coerceAtLeast(1)),
     )
 
-private fun DrawScope.textAt(t: TextLayoutResult, c: Offset) {
-    drawText(t, topLeft = Offset(c.x - t.size.width / 2f, c.y - t.size.height / 2f))
+private fun DrawScope.textAt(t: TextLayoutResult, c: Offset, alpha: Float = 1f) {
+    drawText(t, topLeft = Offset(c.x - t.size.width / 2f, c.y - t.size.height / 2f), alpha = alpha)
 }
 
-private fun DrawScope.orb(c: Offset, r: Float, col: Color) {
-    drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.55f), col, col.copy(alpha = 0.85f)), Offset(c.x - r * 0.35f, c.y - r * 0.35f), r * 1.5f), r, c)
-    drawCircle(Color.White.copy(alpha = 0.8f), r, c, style = Stroke(r * 0.07f))
-}
+private class Spark(var x: Float, var y: Float, var vx: Float, var vy: Float, val col: Color, val born: Long, val size: Float)
 
-private fun DrawScope.bomb(c: Offset, r: Float, fuse: Float, t: Long) {
-    drawCircle(Color(0xFF1B1820), r, c)
-    drawCircle(Color.White.copy(alpha = 0.25f), r * 0.3f, Offset(c.x - r * 0.35f, c.y - r * 0.35f))
-    val top = Offset(c.x + r * 0.5f, c.y - r * 0.85f)
-    val end = Offset(top.x + r * 0.5f * fuse, top.y - r * 0.6f * fuse)
-    drawLine(Color(0xFFC9A15A), top, end, r * 0.14f, cap = StrokeCap.Round)
-    val flick = 0.7f + 0.3f * sin(t / 40f)
-    drawCircle(Color(0xFFFFD166), r * 0.28f * flick, end)
-    drawCircle(Color(0xFFFF5A1F), r * 0.16f * flick, end)
-}
-
-private class Spark(var x: Float, var y: Float, var vx: Float, var vy: Float, val col: Color, val born: Long)
-
-private fun MutableList<Spark>.burst(c: Offset, col: Color, n: Int = 14, speed: Float = 600f) {
+private fun MutableList<Spark>.burst(c: Offset, col: Color, n: Int = 14, speed: Float = 600f, size: Float = 5f) {
     val t = now()
     repeat(n) {
         val a = Random.nextFloat() * 6.283f
         val v = speed * (0.4f + Random.nextFloat() * 0.6f)
-        add(Spark(c.x, c.y, cos(a) * v, sin(a) * v, col, t))
+        add(Spark(c.x, c.y, cos(a) * v, sin(a) * v, if (it % 3 == 0) Color.White else col, t, size * (0.6f + Random.nextFloat() * 0.8f)))
     }
 }
 
 private fun MutableList<Spark>.step(dt: Float) {
     val t = now()
-    removeAll { t - it.born > 600 }
+    removeAll { t - it.born > 650 }
     for (s in this) {
         s.x += s.vx * dt
         s.y += s.vy * dt
         s.vy += 900f * dt
+        s.vx *= 0.98f
     }
 }
 
 private fun DrawScope.drawSparks(list: List<Spark>) {
     val t = now()
     for (s in list) {
-        val k = ((t - s.born) / 600f).coerceIn(0f, 1f)
-        drawCircle(s.col, 5f * density * (1 - k), Offset(s.x, s.y), alpha = 1 - k)
+        val k = ((t - s.born) / 650f).coerceIn(0f, 1f)
+        drawCircle(s.col, s.size * density * (1 - k), Offset(s.x, s.y), alpha = 1 - k, blendMode = BlendMode.Plus)
     }
 }
 
@@ -463,74 +774,202 @@ private fun frames(playing: Boolean, step: (Float) -> Unit): Long {
     return tick
 }
 
-// ================================================================ Term Slash
+private fun segDist(p: Offset, a: Offset, b: Offset): Float {
+    val dx = b.x - a.x
+    val dy = b.y - a.y
+    val l = dx * dx + dy * dy
+    if (l < 1e-3f) return hypot(p.x - a.x, p.y - a.y)
+    val t = (((p.x - a.x) * dx + (p.y - a.y) * dy) / l).coerceIn(0f, 1f)
+    return hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
+}
 
-private class Flyer(var x: Float, var y: Float, var vx: Float, var vy: Float, val r: Float, val answer: String, val text: TextLayoutResult, var cut: Long = 0, var correct: Boolean = false)
+private fun easeOutBack(t: Float): Float {
+    val c1 = 1.70158f
+    val c3 = c1 + 1
+    val x = t - 1
+    return 1 + c3 * x * x * x + c1 * x * x
+}
+
+// ================================================================ Blade Spell
+
+/** A piece of a term to slice: a few letters, and which word they're in. */
+internal class Piece(val text: String, val word: Int)
+
+/** A term cut into slice-sized pieces: short words whole, longer ones in 2–3 letter chunks. */
+internal fun pieces(term: String): List<Piece> {
+    val out = ArrayList<Piece>()
+    val words = term.uppercase().split(Regex("[\\s\\-/]+")).map { w -> w.filter { it.isLetterOrDigit() } }.filter { it.isNotEmpty() }
+    words.forEachIndexed { wi, w ->
+        var i = 0
+        while (i < w.length) {
+            val left = w.length - i
+            val n = when {
+                left <= 3 -> left
+                left == 4 -> 2
+                else -> 3
+            }
+            out.add(Piece(w.substring(i, i + n), wi))
+            i += n
+        }
+    }
+    return out
+}
+
+private class Tile(
+    var x: Float,
+    var y: Float,
+    var vx: Float,
+    var vy: Float,
+    var rot: Float,
+    val spin: Float,
+    val r: Float,
+    val text: String,
+    val layout: TextLayoutResult,
+) {
+    var cut = 0L
+    var good = false
+}
 
 @Composable
-private fun TermSlash(kit: GameKit, ctl: GameCtl, playing: Boolean) {
-    val tm = rememberTextMeasurer()
+private fun BladeSpell(kit: GameKit, ctl: GameCtl, playing: Boolean) {
+    val tm = rememberTextMeasurer(cacheSize = 48)
     val d = LocalDensity.current.density
+    val pool = remember(kit) { kit.spellable() }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val w = constraints.maxWidth.toFloat()
         val h = constraints.maxHeight.toFloat()
-        val r = min(w, h) * 0.12f
-        val flyers = remember { mutableListOf<Flyer>() }
+        val r = min(w, h) * 0.1f
+        val tiles = remember { mutableListOf<Tile>() }
         val sparks = remember { mutableListOf<Spark>() }
         val trail = remember { mutableListOf<Pair<Offset, Long>>() }
-        var spawnIn by remember { mutableStateOf(0.3f) }
-        var sinceRight by remember { mutableStateOf(0f) }
-        fun spawn() {
-            val c = ctl.clue ?: return
-            val right = sinceRight > 2.2f || Random.nextFloat() < 0.38f
-            val ans = if (right) c.answer else kit.decoys(c, 1).firstOrNull() ?: c.answer
-            if (ans == c.answer) sinceRight = 0f
-            val x = w * (0.15f + Random.nextFloat() * 0.7f)
-            val vy = -h * (1.15f + Random.nextFloat() * 0.25f)
-            val vx = (w / 2 - x) * (0.25f + Random.nextFloat() * 0.4f)
-            flyers.add(Flyer(x, h + r, vx, vy, r, ans, label(tm, ans, r * 1.7f, 12f, termColor(ans, light = true))))
+        var parts by remember { mutableStateOf<List<Piece>>(emptyList()) }
+        var k by remember { mutableIntStateOf(0) }
+        var hint by remember { mutableIntStateOf(0) }
+        var wrongHere by remember { mutableIntStateOf(0) }
+        var idle by remember { mutableStateOf(0f) }
+        var took by remember { mutableStateOf(0f) }
+        var spawnIn by remember { mutableStateOf(0.2f) }
+        var doneAt by remember { mutableLongStateOf(0L) }
+        var revealAt by remember { mutableLongStateOf(0L) }
+        var slowUntil by remember { mutableLongStateOf(0L) }
+        var big by remember { mutableStateOf<TextLayoutResult?>(null) }
+        fun next() {
+            val c = pool.pick(ctl.clue)
+            ctl.ask(c)
+            parts = pieces(c.answer)
+            k = 0
+            hint = 0
+            wrongHere = 0
+            idle = 0f
+            took = 0f
+            doneAt = 0
+            revealAt = 0
+            big = null
+            tiles.clear()
+            spawnIn = 0.15f
         }
-        val tick = frames(playing) { dt ->
-            spawnIn -= dt
-            sinceRight += dt
-            if (spawnIn <= 0f) {
-                spawn()
-                if (Random.nextFloat() < 0.35f) spawn()
-                spawnIn = 0.85f + Random.nextFloat() * 0.4f
+        LaunchedEffect(Unit) { if (parts.isEmpty()) next() }
+        fun launchWave() {
+            val c = ctl.clue ?: return
+            val need = parts.getOrNull(k)?.text ?: return
+            val texts = ArrayList<String>()
+            if (tiles.none { it.cut == 0L && it.text == need && it.vy < 0 }) texts.add(need)
+            val later = parts.drop(k + 1).map { it.text }.filter { it != need }
+            val others = pool.decoys(c, 3).flatMap { pieces(it) }.map { it.text }.filter { it != need }
+            val n = (2 + ctl.solved / 2).coerceAtMost(4)
+            repeat(n) {
+                val t = when {
+                    later.isNotEmpty() && Random.nextFloat() < 0.45f -> later.random()
+                    others.isNotEmpty() -> others.random()
+                    else -> need.reversed().takeIf { it != need } ?: (need + need.first())
+                }
+                texts.add(t)
             }
-            val g = h * 1.25f
-            for (f in flyers) {
+            val order = texts.shuffled()
+            order.forEachIndexed { i, t ->
+                val x = w * (0.14f + 0.72f * (i + 0.5f) / order.size) + (Random.nextFloat() - 0.5f) * w * 0.06f
+                val vy = -h * (1.28f + Random.nextFloat() * 0.18f)
+                val vx = (w / 2 - x) * (0.1f + Random.nextFloat() * 0.25f)
+                val lay = label(tm, t, r * 1.8f, if (t.length <= 2) 24f else 20f, Ink, 1, FontWeight.Black)
+                tiles.add(Tile(x, h + r * 1.2f, vx, vy, (Random.nextFloat() - 0.5f) * 30f, (Random.nextFloat() - 0.5f) * 120f, r, t, lay))
+            }
+            spawnIn = 1.7f + Random.nextFloat() * 0.5f
+        }
+        val tick = frames(playing) { raw ->
+            val dt = if (now() < slowUntil) raw * 0.25f else raw
+            sparks.step(dt)
+            val t = now()
+            trail.removeAll { t - it.second > 170 }
+            val g = h * 1.3f
+            for (f in tiles) {
                 f.vy += g * dt
                 f.x += f.vx * dt
                 f.y += f.vy * dt
+                f.rot += f.spin * dt
             }
-            flyers.removeAll { (it.y > h + it.r * 2 && it.vy > 0) || (it.cut > 0 && now() - it.cut > 500) }
-            sparks.step(dt)
-            val t = now()
-            trail.removeAll { t - it.second > 160 }
+            tiles.removeAll { (it.y > h + it.r * 2 && it.vy > 0) || (it.cut > 0 && t - it.cut > 550) }
+            if (doneAt > 0) {
+                if (t - doneAt > 1300) next()
+                return@frames
+            }
+            if (revealAt > 0) {
+                if (t - revealAt > 2600) next()
+                return@frames
+            }
+            idle += raw
+            took += raw
+            // Hints come in steps if you're stuck: first letters, then the right tile glows, then the answer.
+            if (hint == 0 && (wrongHere >= 2 || idle > 9f)) {
+                hint = 1
+                ctl.hinted()
+                Sound.play(Sound.Fx.CHARGE, 0.4f, 1.6f)
+            } else if (hint == 1 && (wrongHere >= 4 || idle > 16f)) {
+                hint = 2
+                ctl.hinted()
+                Sound.play(Sound.Fx.CHARGE, 0.4f, 1.9f)
+            } else if (hint == 2 && idle > 26f) {
+                revealAt = t
+                ctl.clue?.let { ctl.slip(it, heart = false, label = "Here's the answer") }
+                tiles.forEach { if (it.cut == 0L) it.cut = t }
+            }
+            spawnIn -= dt
+            if (spawnIn <= 0f) launchWave()
         }
         fun slice(a: Offset, b: Offset) {
             val c = ctl.clue ?: return
-            for (f in flyers) {
+            if (doneAt > 0 || revealAt > 0 || !playing) return
+            for (f in tiles) {
                 if (f.cut > 0) continue
-                if (segDist(Offset(f.x, f.y), a, b) < f.r) {
-                    f.cut = now()
-                    f.correct = f.answer == c.answer
-                    if (f.correct) {
-                        sparks.burst(Offset(f.x, f.y), Gold, 18)
-                        Sound.play(Sound.Fx.SMASH, 0.5f)
-                        ctl.point()
-                        ctl.clue = kit.pick(c)
-                        // A new clue: what's still flying puffs away.
-                        for (o in flyers) if (o.cut == 0L) {
-                            o.cut = now()
-                            sparks.burst(Offset(o.x, o.y), Color.White, 6, 260f)
+                if (segDist(Offset(f.x, f.y), a, b) > f.r) continue
+                f.cut = now()
+                val need = parts.getOrNull(k)?.text
+                if (f.text == need) {
+                    f.good = true
+                    k++
+                    idle = 0f
+                    sparks.burst(Offset(f.x, f.y), termColor(c.answer), 16)
+                    Sound.play(Sound.Fx.SMASH, 0.45f, 1.1f + k * 0.06f)
+                    ctl.bit(5)
+                    if (k >= parts.size) {
+                        doneAt = now()
+                        slowUntil = doneAt + 550
+                        sparks.burst(Offset(w / 2, h * 0.4f), Gold, 40, 900f, 7f)
+                        big = label(tm, c.answer, w * 0.9f, 30f, termColor(c.answer), 2, FontWeight.Black)
+                        val fast = took < parts.size * 2.6f
+                        ctl.solve(c, hint, if (fast) 50 else 0, if (hint == 0) (if (fast) "LIGHTNING!" else "PERFECT!") else "")
+                        tiles.forEach { o ->
+                            if (o.cut == 0L) {
+                                o.cut = now()
+                                sparks.burst(Offset(o.x, o.y), Color.White, 6, 260f)
+                            }
                         }
-                    } else {
-                        sparks.burst(Offset(f.x, f.y), Bad, 12)
-                        ctl.hurt()
+                        return
                     }
-                    break
+                } else {
+                    wrongHere++
+                    sparks.burst(Offset(f.x, f.y), Bad, 12)
+                    ctl.slip(null)
+                    return
                 }
             }
         }
@@ -540,7 +979,10 @@ private fun TermSlash(kit: GameKit, ctl: GameCtl, playing: Boolean) {
                 .pointerInput(playing) {
                     if (!playing) return@pointerInput
                     detectDragGestures(
-                        onDragStart = { p -> trail.clear(); trail.add(p to now()) },
+                        onDragStart = { p ->
+                            trail.clear()
+                            trail.add(p to now())
+                        },
                         onDrag = { change, _ ->
                             change.consume()
                             val p = change.position
@@ -552,641 +994,637 @@ private fun TermSlash(kit: GameKit, ctl: GameCtl, playing: Boolean) {
                 },
         ) {
             tick
-            for (f in flyers) {
-                val c = Offset(f.x, f.y)
-                if (f.cut > 0) {
-                    // Two halves flying apart.
-                    val k = ((now() - f.cut) / 500f).coerceIn(0f, 1f)
-                    val col = if (f.correct) Gold else Bad
-                    drawCircle(col, f.r * (1 - k * 0.5f), Offset(c.x - f.r * k, c.y + f.r * k * 0.5f), alpha = 1 - k)
-                    drawCircle(col, f.r * (1 - k * 0.5f), Offset(c.x + f.r * k, c.y + f.r * k * 0.3f), alpha = 1 - k)
-                } else {
-                    orb(c, f.r, termColor(f.answer))
-                    textAt(f.text, c)
+            val c = ctl.clue
+            // The answer slots across the top: filled pieces, the one you're on, and hints.
+            if (c != null && parts.isNotEmpty()) {
+                val gap = 6f * d
+                val wordGap = 14f * d
+                val charW = 15f * d
+                val widths = parts.map { it.text.length * charW + 12f * d }
+                var total = widths.sum() + gap * (parts.size - 1)
+                for (i in 1 until parts.size) if (parts[i].word != parts[i - 1].word) total += wordGap - gap
+                val sc = min(1f, (w * 0.94f) / total)
+                var x = (w - total * sc) / 2
+                val y = 12f * d
+                val sh = 34f * d * sc
+                parts.forEachIndexed { i, p ->
+                    if (i > 0) x += (if (p.word != parts[i - 1].word) wordGap else gap) * sc
+                    val pw = widths[i] * sc
+                    val filled = i < k || revealAt > 0
+                    val current = i == k && doneAt == 0L && revealAt == 0L
+                    val pulse = if (current) 0.5f + 0.5f * sin(now() / 160f) else 0f
+                    drawRoundRect(
+                        if (filled) Color.White.copy(alpha = 0.95f) else Color.White.copy(alpha = 0.08f),
+                        Offset(x, y), Size(pw, sh), CornerRadius(8f * d),
+                    )
+                    drawRoundRect(
+                        if (current) Gold.copy(alpha = 0.6f + 0.4f * pulse) else Color.White.copy(alpha = 0.25f),
+                        Offset(x, y), Size(pw, sh), CornerRadius(8f * d), style = Stroke((if (current) 2.5f else 1f) * d),
+                    )
+                    val txt = when {
+                        filled -> p.text
+                        hint >= 1 && (i == 0 || parts[i - 1].word != p.word) -> p.text.first() + "·".repeat(p.text.length - 1)
+                        else -> "·".repeat(p.text.length)
+                    }
+                    val col = when {
+                        revealAt > 0 && i >= k -> Bad
+                        filled -> termColor(c.answer, light = true)
+                        hint >= 1 && txt.first() != '·' -> Gold
+                        else -> Color.White.copy(alpha = 0.5f)
+                    }
+                    textAt(label(tm, txt, pw + 20f, 17f * sc.coerceAtLeast(0.7f), col, 1, FontWeight.Black), Offset(x + pw / 2, y + sh / 2))
+                    x += pw
                 }
             }
+            for (f in tiles) {
+                val ctr = Offset(f.x, f.y)
+                if (f.cut > 0) {
+                    // Two halves flying apart.
+                    val q = ((now() - f.cut) / 550f).coerceIn(0f, 1f)
+                    val col = if (f.good) termColor(c?.answer ?: "") else Bad
+                    for (sgn in listOf(-1f, 1f)) {
+                        val o = Offset(ctr.x + sgn * f.r * 1.2f * q, ctr.y + f.r * q * q * 1.5f)
+                        rotate(f.rot + sgn * 50f * q, o) {
+                            drawRoundRect(col, Offset(o.x - f.r * 0.5f, o.y - f.r * 0.8f), Size(f.r, f.r * 1.6f), CornerRadius(f.r * 0.25f), alpha = 1 - q)
+                        }
+                    }
+                    continue
+                }
+                val glow = hint >= 2 && f.text == parts.getOrNull(k)?.text
+                if (glow) {
+                    val gp = 0.6f + 0.4f * sin(now() / 120f)
+                    drawCircle(Brush.radialGradient(listOf(Gold.copy(alpha = 0.8f * gp), Color.Transparent), ctr, f.r * 1.9f), f.r * 1.9f, ctr, blendMode = BlendMode.Plus)
+                }
+                rotate(f.rot, ctr) {
+                    drawRoundRect(Color.Black.copy(alpha = 0.3f), Offset(f.x - f.r + 3 * d, f.y - f.r + 5 * d), Size(f.r * 2, f.r * 2), CornerRadius(f.r * 0.35f))
+                    drawRoundRect(
+                        Brush.verticalGradient(listOf(Color(0xFFFFF4D6), Color(0xFFEFCB85)), f.y - f.r, f.y + f.r),
+                        Offset(f.x - f.r, f.y - f.r), Size(f.r * 2, f.r * 2), CornerRadius(f.r * 0.35f),
+                    )
+                    drawRoundRect(Color(0xFF7A4E1C), Offset(f.x - f.r, f.y - f.r), Size(f.r * 2, f.r * 2), CornerRadius(f.r * 0.35f), style = Stroke(2.5f * d))
+                    drawRoundRect(Color.White.copy(alpha = 0.6f), Offset(f.x - f.r * 0.82f, f.y - f.r * 0.86f), Size(f.r * 1.64f, f.r * 0.3f), CornerRadius(f.r * 0.15f))
+                    textAt(f.layout, ctr)
+                }
+            }
+            // The blade's trail: a glowing streak.
             if (trail.size > 1) {
+                val col = c?.let { termColor(it.answer) } ?: Color.White
                 for (i in 1 until trail.size) {
                     val a = trail[i - 1].first
                     val b = trail[i].first
-                    val k = i / trail.size.toFloat()
-                    drawLine(Color.White, a, b, 7 * d * k, cap = StrokeCap.Round, alpha = 0.9f * k)
+                    val q = i / trail.size.toFloat()
+                    drawLine(col, a, b, 14 * d * q, cap = StrokeCap.Round, alpha = 0.35f * q, blendMode = BlendMode.Plus)
+                    drawLine(Color.White, a, b, 5 * d * q, cap = StrokeCap.Round, alpha = 0.95f * q)
                 }
             }
             drawSparks(sparks)
-        }
-    }
-}
-
-private fun segDist(p: Offset, a: Offset, b: Offset): Float {
-    val dx = b.x - a.x
-    val dy = b.y - a.y
-    val l = dx * dx + dy * dy
-    if (l < 1e-3f) return hypot(p.x - a.x, p.y - a.y)
-    val t = (((p.x - a.x) * dx + (p.y - a.y) * dy) / l).coerceIn(0f, 1f)
-    return hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
-}
-
-// ================================================================ Orb Rain
-
-private class Drop(var x: Float, var y: Float, val v: Float, val answer: String, val text: TextLayoutResult?, val bomb: Boolean, var gone: Long = 0, var good: Boolean = false)
-
-@Composable
-private fun OrbRain(kit: GameKit, ctl: GameCtl, playing: Boolean, partner: Pair<Species, Int>) {
-    val tm = rememberTextMeasurer()
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val w = constraints.maxWidth.toFloat()
-        val h = constraints.maxHeight.toFloat()
-        val catcher = min(w, h) * 0.24f
-        val drops = remember { mutableListOf<Drop>() }
-        val sparks = remember { mutableListOf<Spark>() }
-        var x by remember { mutableStateOf(w / 2) }
-        var target by remember { mutableStateOf(w / 2) }
-        var spawnIn by remember { mutableStateOf(0.2f) }
-        var sinceRight by remember { mutableStateOf(0f) }
-        var speedUp by remember { mutableStateOf(1f) }
-        val pillW = min(w * 0.42f, 190f * LocalDensity.current.density)
-        val tick = frames(playing) { dt ->
-            x += (target - x) * min(1f, dt * 14f)
-            spawnIn -= dt
-            sinceRight += dt
-            if (spawnIn <= 0f) {
-                val c = ctl.clue
-                if (c != null) {
-                    val bomb = Random.nextFloat() < 0.22f
-                    val right = !bomb && (sinceRight > 2.4f || Random.nextFloat() < 0.4f)
-                    val ans = if (bomb) "" else if (right) c.answer else kit.decoys(c, 1).firstOrNull() ?: c.answer
-                    if (ans == c.answer) sinceRight = 0f
-                    val px = pillW / 2 + Random.nextFloat() * (w - pillW)
-                    drops.add(Drop(px, -40f, h / 3.6f * speedUp * (0.85f + Random.nextFloat() * 0.3f), ans, if (bomb) null else label(tm, ans, pillW - 16f, 13f, termColor(ans, light = true), 2), bomb))
-                }
-                spawnIn = 0.75f + Random.nextFloat() * 0.35f
+            // The finished term, big in the middle.
+            val bl = big
+            if (doneAt > 0 && bl != null) {
+                val q = ((now() - doneAt) / 500f).coerceIn(0f, 1f)
+                val s = easeOutBack(q)
+                val ctr = Offset(w / 2, h * 0.45f)
+                drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.35f), Color.Transparent), ctr, w * 0.5f), w * 0.5f, ctr, blendMode = BlendMode.Plus)
+                scale(s, s, ctr) { textAt(bl, ctr) }
             }
-            val catchY = h - catcher * 0.9f
-            for (dr in drops) {
-                if (dr.gone > 0) continue
-                dr.y += dr.v * dt
-                if (dr.y > catchY && dr.y < catchY + catcher * 0.5f && abs(dr.x - x) < catcher * 0.55f + (if (dr.bomb) 0f else pillW * 0.25f)) {
-                    dr.gone = now()
-                    val c = ctl.clue
-                    when {
-                        dr.bomb -> {
-                            sparks.burst(Offset(dr.x, dr.y), Color(0xFFFF7A2F), 20)
-                            Sound.play(Sound.Fx.SMASH, 0.7f)
-                            ctl.hurt()
-                        }
-                        c != null && dr.answer == c.answer -> {
-                            dr.good = true
-                            sparks.burst(Offset(dr.x, dr.y), Gold, 16)
-                            ctl.point()
-                            speedUp = (speedUp + 0.06f).coerceAtMost(1.5f)
-                            ctl.clue = kit.pick(c)
-                            for (o in drops) if (o.gone == 0L && !o.bomb) o.gone = now()
-                        }
-                        else -> {
-                            sparks.burst(Offset(dr.x, dr.y), Bad, 12)
-                            ctl.hurt()
-                        }
+            if (revealAt > 0 && c != null) {
+                textAt(label(tm, "The answer: ${c.answer}", w * 0.9f, 22f, termColor(c.answer), 2, FontWeight.Black), Offset(w / 2, h * 0.45f))
+            }
+        }
+        if (playing && doneAt == 0L && revealAt == 0L && hint < 2) {
+            Text(
+                "💡 Hint", color = Gold, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(10.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable {
+                        hint++
+                        ctl.hinted()
+                        Sound.play(Sound.Fx.CHARGE, 0.4f, 1.6f + hint * 0.2f)
                     }
-                }
-            }
-            drops.removeAll { it.y > h + 60 || (it.gone > 0 && now() - it.gone > 300) }
-            sparks.step(dt)
-        }
-        Canvas(
-            Modifier
-                .fillMaxSize()
-                .pointerInput(playing) {
-                    if (!playing) return@pointerInput
-                    detectDragGestures(onDragStart = { p -> target = p.x }) { change, _ ->
-                        change.consume()
-                        target = change.position.x.coerceIn(catcher / 2, w - catcher / 2)
-                    }
-                },
-        ) {
-            tick
-            for (dr in drops) {
-                val a = if (dr.gone > 0) (1 - (now() - dr.gone) / 300f).coerceIn(0f, 1f) else 1f
-                if (dr.bomb) {
-                    bomb(Offset(dr.x, dr.y), 18f * density, 1f, now())
-                } else {
-                    val t = dr.text ?: continue
-                    val pw = max(t.size.width + 20f, 60f)
-                    val ph = t.size.height + 14f
-                    drawRoundRect(Paper, Offset(dr.x - pw / 2, dr.y - ph / 2), Size(pw, ph), CornerRadius(ph / 2), alpha = a)
-                    drawRoundRect(termColor(dr.answer), Offset(dr.x - pw / 2, dr.y - ph / 2), Size(pw, ph), CornerRadius(ph / 2), alpha = a, style = Stroke(3f * density))
-                    if (a > 0.5f) textAt(t, Offset(dr.x, dr.y))
-                }
-            }
-            drawSparks(sparks)
-        }
-        // Your partner, catching.
-        val dp = with(LocalDensity.current) { catcher.toDp() }
-        CreatureView(
-            partner.first,
-            Modifier
-                .offset { IntOffset((x - catcher / 2).roundToInt(), (h - catcher).roundToInt()) }
-                .size(dp),
-            stage = partner.second, hitKey = ctl.hearts, cheerKey = ctl.score,
-        )
-    }
-}
-
-// ================================================================ Hot Potato
-
-@Composable
-private fun HotPotato(kit: GameKit, ctl: GameCtl, playing: Boolean, partner: Pair<Species, Int>, foe: Species) {
-    var mine by remember { mutableStateOf(true) }
-    var flying by remember { mutableStateOf(0f) } // 0 at its holder; >0 in the air (seconds left)
-    var fuse by remember { mutableStateOf(16f) }
-    var fuseMax by remember { mutableStateOf(16f) }
-    var thinking by remember { mutableStateOf(0f) }
-    var passes by remember { mutableIntStateOf(0) }
-    var boom by remember { mutableLongStateOf(0L) }
-    var statement by remember { mutableStateOf<Pair<Clue, Boolean>?>(null) }
-    var told by remember { mutableStateOf("") }
-    var shake by remember { mutableIntStateOf(0) }
-    fun newStatement() {
-        val c = kit.pick(statement?.first)
-        val truth = Random.nextBoolean()
-        statement = if (truth) c to true else Clue(kit.decoys(c, 1).firstOrNull() ?: c.answer, c.clue).let { it to (it.answer == c.answer) }
-    }
-    fun newRound() {
-        fuseMax = 13f + Random.nextFloat() * 6f
-        fuse = fuseMax
-        mine = true
-        flying = 0f
-        passes = 0
-        boom = 0
-        newStatement()
-    }
-    if (statement == null) newRound()
-    val tick = frames(playing) { dt ->
-        if (boom > 0) {
-            if (now() - boom > 1400) newRound()
-            return@frames
-        }
-        fuse -= dt
-        if (flying > 0f) {
-            flying -= dt
-            if (flying <= 0f) {
-                flying = 0f
-                if (!mine) thinking = 0.9f + Random.nextFloat() * 1.4f
-            }
-        } else if (!mine) {
-            thinking -= dt
-            if (thinking <= 0f) {
-                // The Sensei fumbles now and then once the fuse is short.
-                if (passes >= 3 && fuse < fuseMax * 0.45f && Random.nextFloat() < 0.25f) {
-                    fuse = 0f
-                } else {
-                    mine = true
-                    flying = 0.5f
-                    Sound.play(Sound.Fx.WHOOSH, 0.6f)
-                    newStatement()
-                }
-            }
-        }
-        if (fuse <= 0f) {
-            boom = now()
-            Sound.play(Sound.Fx.SMASH)
-            Sound.play(Sound.Fx.KO, 0.6f)
-            // In mid-air, it counts against whoever it's flying to.
-            if (mine) ctl.hurt() else ctl.point()
-        }
-    }
-    fun answer(says: Boolean) {
-        val st = statement ?: return
-        if (!playing || !mine || flying > 0f || boom > 0) return
-        if (says == st.second) {
-            mine = false
-            flying = 0.5f
-            passes++
-            told = ""
-            Sound.play(Sound.Fx.WHOOSH)
-            Sound.play(Sound.Fx.RIGHT, 0.6f)
-        } else {
-            fuse -= 3f
-            shake++
-            Sound.play(Sound.Fx.WRONG)
-            told = if (st.second) "✗ That one was TRUE" else "✗ That was FALSE: the clue means something else"
-            newStatement()
-        }
-    }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val w = constraints.maxWidth.toFloat()
-        val h = constraints.maxHeight.toFloat()
-        val box = min(w * 0.3f, h * 0.24f)
-        val me = Offset(w * 0.2f, h * 0.2f)
-        val them = Offset(w * 0.8f, h * 0.2f)
-        Canvas(Modifier.fillMaxSize()) {
-            tick
-            if (boom > 0) {
-                val k = ((now() - boom) / 700f).coerceIn(0f, 1f)
-                val at = if (mine) me else them
-                drawCircle(Color(0xFFFFD166), box * 1.4f * k, at, alpha = 1 - k)
-                drawCircle(Color(0xFFFF5A1F), box * 0.9f * k, at, alpha = 1 - k)
-            } else {
-                val k = if (flying > 0f) 1 - flying / 0.5f else 1f
-                val from = if (mine) them else me
-                val to = if (mine) me else them
-                val x = from.x + (to.x - from.x) * k
-                val y = from.y + (to.y - from.y) * k - sin(k * Math.PI.toFloat()) * h * 0.12f + box * 0.35f
-                bomb(Offset(x, y), box * 0.24f, (fuse / fuseMax).coerceIn(0f, 1f), now())
-            }
-            // The fuse, as a bar across the middle.
-            val f = (fuse / fuseMax).coerceIn(0f, 1f)
-            drawRoundRect(Color.White.copy(alpha = 0.12f), Offset(w * 0.1f, h * 0.44f), Size(w * 0.8f, 8f * density), CornerRadius(4f * density))
-            drawRoundRect(if (f < 0.3f) Bad else Color(0xFFFFB020), Offset(w * 0.1f, h * 0.44f), Size(w * 0.8f * f, 8f * density), CornerRadius(4f * density))
-        }
-        val bd = with(LocalDensity.current) { box.toDp() }
-        CreatureView(partner.first, Modifier.offset { IntOffset((me.x - box / 2).roundToInt(), (me.y - box / 2).roundToInt()) }.size(bd), stage = partner.second, hitKey = ctl.hearts + shake, cheerKey = ctl.score + passes)
-        CreatureView(foe, Modifier.offset { IntOffset((them.x - box / 2).roundToInt(), (them.y - box / 2).roundToInt()) }.size(bd), faceLeft = true, hitKey = ctl.score, cheerKey = passes)
-        if (!mine && flying <= 0f && boom == 0L) Text("🤔", fontSize = 26.sp, modifier = Modifier.offset { IntOffset((them.x).roundToInt(), (them.y - box * 0.8f).roundToInt()) })
-        // The statement, and True / False.
-        val st = statement
-        Column(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (told.isNotEmpty()) Text(told, color = Bad, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-            if (st != null) {
-                var drag by remember { mutableStateOf(0f) }
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer {
-                            translationX = drag
-                            rotationZ = drag / 40f
-                        }
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(if (mine && flying <= 0f) Paper else Paper.copy(alpha = 0.45f))
-                        .pointerInput(st) {
-                            detectDragGestures(
-                                onDragEnd = {
-                                    if (abs(drag) > size.width * 0.22f) answer(drag > 0)
-                                    drag = 0f
-                                },
-                                onDragCancel = { drag = 0f },
-                            ) { change, amount ->
-                                change.consume()
-                                drag += amount.x
-                            }
-                        }
-                        .padding(14.dp),
-                ) {
-                    Text(st.first.answer, color = termColor(st.first.answer, light = true), fontWeight = FontWeight.Black, fontSize = 20.sp, lineHeight = 24.sp)
-                    Text("means…", color = Ink.copy(alpha = 0.55f), fontSize = 12.sp)
-                    Text(st.first.clue, color = Ink, fontSize = 14.sp, lineHeight = 19.sp, maxLines = 4)
-                    Text("← false · swipe · true →", color = Ink.copy(alpha = 0.45f), fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    BigButton("✗ False", { answer(false) }, Modifier.weight(1f), color = Bad, textColor = Ink, enabled = mine && flying <= 0f && boom == 0L)
-                    BigButton("✓ True", { answer(true) }, Modifier.weight(1f), color = Good, textColor = Ink, enabled = mine && flying <= 0f && boom == 0L)
-                }
-            }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
         }
     }
 }
 
-// ================================================================ Tail Chase
+// ================================================================ Ninja Run
 
-private class Token(val cx: Int, val cy: Int, val answer: String, val text: TextLayoutResult)
+private class Thing(var z: Float, val lane: Int, val kind: Int) { // 0 coin, 1 log (jump it), 2 banner (slide under)
+    var done = false
+}
+
+private class Gate(val clue: Clue, val answers: List<String>, val right: Int, val full: List<TextLayoutResult>, val initials: List<TextLayoutResult>) {
+    var z = 1f
+    var committed: Boolean? = null
+    var done = false
+    var hitAt = 0L
+    var good = false
+}
+
+/** Something to draw at a depth (far things first). */
+private class Draw(val z: Float, val f: DrawScope.() -> Unit)
 
 @Composable
-private fun TailChase(kit: GameKit, ctl: GameCtl, playing: Boolean, color: Color) {
-    val tm = rememberTextMeasurer()
+private fun NinjaRun(kit: GameKit, ctl: GameCtl, playing: Boolean, partner: Pair<Species, Int>) {
+    val tm = rememberTextMeasurer(cacheSize = 16)
+    val d = LocalDensity.current.density
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val w = constraints.maxWidth.toFloat()
         val h = constraints.maxHeight.toFloat()
-        val cols = 10
-        val cell = w / cols
-        val rows = (h / cell).toInt().coerceAtLeast(8)
-        val oy = (h - rows * cell) / 2
-        val snake = remember { ArrayDeque<Pair<Int, Int>>() }
-        val tokens = remember { mutableListOf<Token>() }
+        val horizon = h * 0.2f
+        val base = h * 1.02f
+        fun s(z: Float) = 1f / (1f + 5f * z)
+        val s1 = s(1f)
+        fun yAt(z: Float) = horizon + (base - horizon) * (s(z) - s1) / (1 - s1)
+        val laneW = w * 0.29f
+        fun xAt(z: Float, lane: Float) = w / 2 + (lane - 1f) * laneW * s(z) / s(0f)
+        val meZ = 0.1f
+        val things = remember { mutableListOf<Thing>() }
+        val gates = remember { mutableListOf<Gate>() }
         val sparks = remember { mutableListOf<Spark>() }
-        var dir by remember { mutableStateOf(0 to -1) }
-        var nextDir by remember { mutableStateOf(0 to -1) }
-        var acc by remember { mutableStateOf(0f) }
-        var grow by remember { mutableIntStateOf(0) }
+        var lane by remember { mutableIntStateOf(1) }
+        var laneX by remember { mutableStateOf(1f) }
+        var jumpT by remember { mutableStateOf(-1f) }
+        var slideT by remember { mutableStateOf(-1f) }
         var hurtAt by remember { mutableLongStateOf(0L) }
-        fun reset() {
-            snake.clear()
-            for (i in 0 until 3) snake.addLast(cols / 2 to rows / 2 + i)
-            dir = 0 to -1
-            nextDir = dir
+        var scroll by remember { mutableStateOf(0f) }
+        var gateIn by remember { mutableStateOf(0.6f) }
+        var thingIn by remember { mutableStateOf(0.8f) }
+        var pending by remember { mutableStateOf(false) } // a clue is up and its gate hasn't come yet
+        fun initials(a: String) = a.split(Regex("[\\s\\-]+")).filter { it.isNotBlank() }.joinToString(" ") { it.first().uppercaseChar() + "…" }
+        fun newClue() {
+            ctl.ask(kit.pick(ctl.clue))
+            pending = true
+            gateIn = 0.9f
         }
-        fun place() {
+        fun spawnGate() {
             val c = ctl.clue ?: return
-            tokens.clear()
             val answers = (listOf(c.answer) + kit.decoys(c, 2)).shuffled()
-            val head = snake.firstOrNull() ?: (cols / 2 to rows / 2)
-            for (a in answers) {
-                var tries = 0
-                while (tries++ < 200) {
-                    val x = Random.nextInt(1, cols - 1)
-                    val y = Random.nextInt(1, rows - 1)
-                    if (snake.any { it.first == x && it.second == y }) continue
-                    if (abs(x - head.first) + abs(y - head.second) < 4) continue
-                    if (tokens.any { abs(it.cx - x) < 3 && abs(it.cy - y) < 2 }) continue
-                    tokens.add(Token(x, y, a, label(tm, a, cell * 3.2f, 10f, termColor(a), 2)))
-                    break
-                }
-            }
+            gates.add(
+                Gate(
+                    c, answers, answers.indexOf(c.answer),
+                    answers.map { label(tm, it, laneW * 0.86f, 13f, Ink, 3, FontWeight.Black) },
+                    answers.map { label(tm, initials(it), laneW * 0.86f, 18f, Ink, 1, FontWeight.Black) },
+                ),
+            )
+            pending = false
         }
-        if (snake.isEmpty()) {
-            reset()
-            place()
-        }
+        LaunchedEffect(Unit) { if (ctl.clue == null) newClue() }
+        val airborne = { jumpT >= 0f && sin((jumpT / 0.7f) * Math.PI.toFloat()) > 0.25f }
         val tick = frames(playing) { dt ->
-            acc += dt
-            val step = (0.24f - ctl.score * 0.012f).coerceAtLeast(0.15f)
             sparks.step(dt)
-            if (acc < step) return@frames
-            acc = 0f
-            if (nextDir.first != -dir.first || nextDir.second != -dir.second) dir = nextDir
-            val head = snake.first()
-            val nx = head.first + dir.first
-            val ny = head.second + dir.second
-            if (nx < 0 || ny < 0 || nx >= cols || ny >= rows || snake.any { it.first == nx && it.second == ny }) {
-                hurtAt = now()
-                ctl.hurt()
-                reset()
-                return@frames
+            val speed = 0.34f + ctl.solved * 0.025f
+            scroll += dt * speed
+            laneX += (lane - laneX) * min(1f, dt * 16f)
+            if (jumpT >= 0f) {
+                jumpT += dt
+                if (jumpT > 0.7f) jumpT = -1f
             }
-            snake.addFirst(nx to ny)
-            val hit = tokens.firstOrNull { it.cx == nx && it.cy == ny }
-            if (hit != null) {
-                val c = ctl.clue
-                val at = Offset((nx + 0.5f) * cell, oy + (ny + 0.5f) * cell)
-                if (c != null && hit.answer == c.answer) {
-                    sparks.burst(at, Gold, 16, 400f)
-                    grow += 2
-                    ctl.point()
-                    ctl.clue = kit.pick(c)
-                    place()
-                } else {
-                    sparks.burst(at, Bad, 12, 400f)
-                    tokens.remove(hit)
-                    hurtAt = now()
-                    ctl.hurt()
-                    if (snake.size > 3) snake.removeLast()
+            if (slideT >= 0f) {
+                slideT += dt
+                if (slideT > 0.65f) slideT = -1f
+            }
+            val t = now()
+            for (g in gates) {
+                g.z -= speed * dt
+                // When the words appear: were you already in the right lane?
+                if (g.committed == null && g.z <= 0.5f) g.committed = lane == g.right
+                if (!g.done && g.z <= meZ) {
+                    g.done = true
+                    g.hitAt = t
+                    g.good = lane == g.right
+                    val at = Offset(xAt(meZ, lane.toFloat()), yAt(meZ) - h * 0.2f)
+                    if (g.good) {
+                        val called = g.committed == true
+                        sparks.burst(at, termColor(g.clue.answer), 30, 800f, 6f)
+                        ctl.solve(g.clue, 0, if (called) 200 else 0, if (called) "CALLED IT!" else "")
+                    } else {
+                        sparks.burst(at, Bad, 20)
+                        ctl.slip(g.clue, label = "Wrong door!")
+                    }
+                    if (ctl.won == null) newClue()
                 }
             }
-            if (grow > 0) grow-- else snake.removeLast()
+            gates.removeAll { it.z < -0.2f }
+            for (o in things) {
+                o.z -= speed * dt
+                if (!o.done && o.z <= meZ && o.lane == lane) {
+                    o.done = true
+                    val at = Offset(xAt(meZ, lane.toFloat()), yAt(meZ) - h * 0.12f)
+                    when (o.kind) {
+                        0 -> {
+                            ctl.bit(10)
+                            sparks.burst(at, Gold, 8, 300f)
+                            Sound.play(Sound.Fx.COIN, 0.5f, 1.3f)
+                        }
+                        1 -> if (!airborne() && t - hurtAt > 1000) {
+                            hurtAt = t
+                            ctl.slip(null, label = "Tripped!")
+                        }
+                        2 -> if (slideT < 0f && t - hurtAt > 1000) {
+                            hurtAt = t
+                            ctl.slip(null, label = "Bonk!")
+                        }
+                    }
+                }
+            }
+            things.removeAll { it.z < -0.2f }
+            // What comes down the path: a gate once you've read its clue, and coins and obstacles in between.
+            if (pending) {
+                gateIn -= dt
+                if (gateIn <= 0f) spawnGate()
+            }
+            thingIn -= dt
+            if (thingIn <= 0f) {
+                val nearGate = gates.any { abs(it.z - 1f) < 0.3f } || (pending && gateIn < 0.5f)
+                if (!nearGate) {
+                    val r = Random.nextFloat()
+                    when {
+                        r < 0.45f -> {
+                            val ln = Random.nextInt(3)
+                            for (i in 0 until 4) things.add(Thing(1f + i * 0.05f, ln, 0))
+                        }
+                        r < 0.75f -> things.add(Thing(1f, Random.nextInt(3), 1))
+                        else -> things.add(Thing(1f, Random.nextInt(3), 2))
+                    }
+                }
+                thingIn = 0.9f + Random.nextFloat() * 0.7f
+            }
         }
+        val dragMin = 24f * d
         Canvas(
             Modifier
                 .fillMaxSize()
                 .pointerInput(playing) {
                     if (!playing) return@pointerInput
                     var total = Offset.Zero
-                    detectDragGestures(onDragStart = { total = Offset.Zero }) { change, amount ->
-                        change.consume()
-                        total += amount
-                        if (hypot(total.x, total.y) > 24f) {
-                            nextDir = if (abs(total.x) > abs(total.y)) (if (total.x > 0) 1 else -1) to 0 else 0 to (if (total.y > 0) 1 else -1)
+                    var used = false
+                    detectDragGestures(
+                        onDragStart = {
                             total = Offset.Zero
+                            used = false
+                        },
+                    ) { change, amount ->
+                        change.consume()
+                        if (used) return@detectDragGestures
+                        total += amount
+                        if (hypot(total.x, total.y) > dragMin) {
+                            used = true
+                            if (abs(total.x) > abs(total.y)) {
+                                lane = (lane + if (total.x > 0) 1 else -1).coerceIn(0, 2)
+                                Sound.play(Sound.Fx.WHOOSH, 0.35f, 1.5f)
+                            } else if (total.y < 0) {
+                                if (jumpT < 0f) {
+                                    jumpT = 0f
+                                    slideT = -1f
+                                    Sound.play(Sound.Fx.WHOOSH, 0.45f, 1.2f)
+                                }
+                            } else {
+                                slideT = 0f
+                                jumpT = -1f
+                                Sound.play(Sound.Fx.WHOOSH, 0.4f, 0.9f)
+                            }
                         }
                     }
+                }
+                .pointerInput(playing) {
+                    if (!playing) return@pointerInput
+                    detectTapGestures { p -> lane = (lane + if (p.x < size.width / 2f) -1 else 1).coerceIn(0, 2) }
                 },
         ) {
             tick
-            drawRect(Color.White.copy(alpha = 0.04f), Offset(0f, oy), Size(w, rows * cell))
-            for (i in 0..cols) drawLine(Color.White.copy(alpha = 0.04f), Offset(i * cell, oy), Offset(i * cell, oy + rows * cell))
-            for (t in tokens) {
-                val c = Offset((t.cx + 0.5f) * cell, oy + (t.cy + 0.5f) * cell)
-                orb(c, cell * 0.38f, termColor(t.answer))
-                val tw = t.text.size.width + 12f
-                val th = t.text.size.height + 6f
-                val ty = c.y + cell * 0.45f + th / 2
-                drawRoundRect(Color.Black.copy(alpha = 0.6f), Offset(c.x - tw / 2, ty - th / 2), Size(tw, th), CornerRadius(th / 2))
-                textAt(t.text, Offset(c.x, ty))
+            // Sky, sun and mountains.
+            drawRect(Brush.verticalGradient(listOf(Color(0xFF2B1F4E), Color(0xFFB0507A), Color(0xFFFFB37A)), 0f, horizon * 1.1f), size = Size(w, horizon + 2))
+            drawCircle(Color(0xFFFFE2A8).copy(alpha = 0.9f), h * 0.07f, Offset(w * 0.7f, horizon * 0.62f))
+            val mtn = Path().apply {
+                moveTo(0f, horizon)
+                lineTo(w * 0.12f, horizon * 0.62f); lineTo(w * 0.27f, horizon * 0.9f); lineTo(w * 0.42f, horizon * 0.5f)
+                lineTo(w * 0.6f, horizon * 0.86f); lineTo(w * 0.78f, horizon * 0.58f); lineTo(w, horizon * 0.84f); lineTo(w, horizon); close()
             }
-            val hurt = now() - hurtAt < 300
-            snake.forEachIndexed { i, s ->
-                val k = 1f - i / (snake.size + 4f)
-                val c = Offset((s.first + 0.5f) * cell, oy + (s.second + 0.5f) * cell)
-                drawRoundRect(if (hurt) Bad else color.copy(alpha = 0.5f + 0.5f * k), Offset(c.x - cell * 0.44f, c.y - cell * 0.44f), Size(cell * 0.88f, cell * 0.88f), CornerRadius(cell * 0.3f))
-                if (i == 0) {
-                    val ex = dir.second * cell * 0.16f
-                    val ey = dir.first * cell * 0.16f
-                    for (sgn in listOf(-1f, 1f)) {
-                        val e = Offset(c.x + dir.first * cell * 0.15f + ex * sgn, c.y + dir.second * cell * 0.15f + ey * sgn)
-                        drawCircle(Color.White, cell * 0.11f, e)
-                        drawCircle(Ink, cell * 0.06f, e)
+            drawPath(mtn, Color(0xFF3A2752))
+            // The ground on either side, and the stone path.
+            drawRect(Brush.verticalGradient(listOf(Color(0xFF1F4A33), Color(0xFF0F2A1C)), horizon, h), Offset(0f, horizon), Size(w, h - horizon))
+            val road = Path().apply {
+                moveTo(xAt(1f, -0.5f), horizon); lineTo(xAt(1f, 2.5f), horizon)
+                lineTo(xAt(-0.1f, 2.5f), yAt(-0.1f)); lineTo(xAt(-0.1f, -0.5f), yAt(-0.1f)); close()
+            }
+            drawPath(road, Brush.verticalGradient(listOf(Color(0xFF5B5468), Color(0xFF8E8496)), horizon, h))
+            // Lane markings and stones, scrolling toward you.
+            for (i in 0 until 14) {
+                val z = (i - (scroll * 14f) % 1f) / 14f
+                if (z < -0.05f || z > 1f) continue
+                val z2 = (z + 0.025f).coerceAtMost(1f)
+                for (ln in listOf(0.5f, 1.5f)) drawLine(Color.White.copy(alpha = 0.35f), Offset(xAt(z, ln), yAt(z)), Offset(xAt(z2, ln), yAt(z2)), 3f * d * s(z) / s(0f) + 1f)
+                for (side in listOf(-0.75f, 2.75f)) {
+                    // Lanterns along the sides.
+                    val p = Offset(xAt(z, side), yAt(z))
+                    val sz = s(z) / s(0f)
+                    drawRect(Color(0xFF2A1A12), Offset(p.x - 2.5f * d * sz, p.y - 46 * d * sz), Size(5 * d * sz, 46 * d * sz))
+                    drawCircle(Color(0xFFFFB35C), 9 * d * sz, Offset(p.x, p.y - 50 * d * sz))
+                    drawCircle(Brush.radialGradient(listOf(Color(0x88FFB35C), Color.Transparent), Offset(p.x, p.y - 50 * d * sz), 26 * d * sz), 26 * d * sz, Offset(p.x, p.y - 50 * d * sz), blendMode = BlendMode.Plus)
+                }
+            }
+            // Far things first.
+            val list = ArrayList<Draw>()
+            for (o in things) {
+                if (o.z > 1.05f || (o.done && o.kind == 0)) continue
+                list.add(Draw(o.z) {
+                    val sz = s(o.z) / s(0f)
+                    val p = Offset(xAt(o.z, o.lane.toFloat()), yAt(o.z))
+                    when (o.kind) {
+                        0 -> {
+                            val spin = abs(cos(now() / 180f + o.z * 10f))
+                            drawOval(Gold, Offset(p.x - 10 * d * sz * spin, p.y - 34 * d * sz), Size(20 * d * sz * spin + 1f, 20 * d * sz))
+                            drawOval(Color(0xFFFFF1B0), Offset(p.x - 5 * d * sz * spin, p.y - 30 * d * sz), Size(10 * d * sz * spin + 1f, 6 * d * sz))
+                        }
+                        1 -> {
+                            val lw = laneW * 0.82f * sz
+                            drawRoundRect(Color(0xFF6B3F1F), Offset(p.x - lw / 2, p.y - 20 * d * sz), Size(lw, 20 * d * sz), CornerRadius(10 * d * sz))
+                            drawCircle(Color(0xFFC08A55), 10 * d * sz, Offset(p.x - lw / 2 + 10 * d * sz, p.y - 10 * d * sz))
+                            drawLine(Color(0xFF4A2A12), Offset(p.x - lw * 0.3f, p.y - 14 * d * sz), Offset(p.x + lw * 0.4f, p.y - 14 * d * sz), 2 * d * sz)
+                        }
+                        else -> {
+                            val lw = laneW * 0.9f * sz
+                            val top = p.y - 96 * d * sz
+                            drawRect(Color(0xFF2A1A12), Offset(p.x - lw / 2, top), Size(4 * d * sz, 96 * d * sz))
+                            drawRect(Color(0xFF2A1A12), Offset(p.x + lw / 2 - 4 * d * sz, top), Size(4 * d * sz, 96 * d * sz))
+                            drawRect(Color(0xFFD7263D), Offset(p.x - lw / 2, top + 6 * d * sz), Size(lw, 34 * d * sz))
+                            drawRect(Color(0xFFFFE3A8), Offset(p.x - lw / 2, top + 6 * d * sz), Size(lw, 4 * d * sz))
+                        }
                     }
+                })
+            }
+            for (g in gates) {
+                if (g.z > 1.05f || g.z < -0.15f) continue
+                list.add(Draw(g.z) {
+                    val sz = s(g.z) / s(0f)
+                    val y = yAt(g.z)
+                    val pillarH = h * 0.5f * sz
+                    val left = xAt(g.z, -0.5f)
+                    val right = xAt(g.z, 2.5f)
+                    val red = Color(0xFFD7263D)
+                    val fade = if (g.done) (1f - (now() - g.hitAt) / 400f).coerceIn(0f, 1f) else 1f
+                    // A torii gate across the path, with a door per lane.
+                    for (x in listOf(left, xAt(g.z, 0.5f), xAt(g.z, 1.5f), right)) {
+                        drawRect(red, Offset(x - 5 * d * sz, y - pillarH), Size(10 * d * sz, pillarH), alpha = fade)
+                    }
+                    drawRect(Color(0xFF1E1420), Offset(left - 18 * d * sz, y - pillarH - 14 * d * sz), Size(right - left + 36 * d * sz, 10 * d * sz), alpha = fade)
+                    drawRect(red, Offset(left - 10 * d * sz, y - pillarH - 4 * d * sz), Size(right - left + 20 * d * sz, 9 * d * sz), alpha = fade)
+                    val revealed = g.z <= 0.5f
+                    for (i in 0 until 3) {
+                        val cx = xAt(g.z, i.toFloat())
+                        val pw = laneW * 0.9f * sz
+                        val ph = (if (revealed) 64f else 44f) * d * sz
+                        val py = y - pillarH * 0.62f
+                        val good = g.done && i == g.right
+                        val plate = if (good) Color(0xFFB8F5A8) else if (g.done && i == lane && !g.good) Color(0xFFFFA3A3) else Paper
+                        drawRoundRect(Color.Black.copy(alpha = 0.35f), Offset(cx - pw / 2 + 3 * d * sz, py - ph / 2 + 4 * d * sz), Size(pw, ph), CornerRadius(8 * d * sz), alpha = fade)
+                        drawRoundRect(plate, Offset(cx - pw / 2, py - ph / 2), Size(pw, ph), CornerRadius(8 * d * sz), alpha = fade)
+                        drawRoundRect(Color(0xFF7A4E1C), Offset(cx - pw / 2, py - ph / 2), Size(pw, ph), CornerRadius(8 * d * sz), style = Stroke(2 * d * sz), alpha = fade)
+                        val lay = if (revealed) g.full[i] else g.initials[i]
+                        scale(sz, sz, Offset(cx, py)) { textAt(lay, Offset(cx, py), fade) }
+                    }
+                })
+            }
+            list.sortByDescending { it.z }
+            list.forEach { it.f(this) }
+            // Your shadow on the path.
+            val me = Offset(xAt(meZ, laneX), yAt(meZ))
+            drawOval(Color.Black.copy(alpha = 0.3f), Offset(me.x - laneW * 0.25f, me.y - 10 * d), Size(laneW * 0.5f, 14 * d))
+            // Speed lines when the combo is hot.
+            if (ctl.mult >= 2) {
+                val rr = Random(now() / 60)
+                repeat(10) {
+                    val a = rr.nextFloat() * 6.283f
+                    val c = Offset(w / 2, horizon)
+                    val r0 = w * (0.45f + rr.nextFloat() * 0.2f)
+                    drawLine(Color.White.copy(alpha = 0.18f * (ctl.mult - 1)), Offset(c.x + cos(a) * r0, c.y + sin(a) * r0 * 0.7f), Offset(c.x + cos(a) * w, c.y + sin(a) * w * 0.7f), 2 * d)
                 }
             }
             drawSparks(sparks)
+        }
+        // Your partner, running.
+        val box = laneW * 0.62f
+        val boxDp = with(LocalDensity.current) { box.toDp() }
+        val bob = abs(sin(tick / 90f)) * 6f * d
+        val jumpH = if (jumpT >= 0f) sin((jumpT / 0.7f) * Math.PI.toFloat()) * h * 0.2f else 0f
+        val sliding = slideT >= 0f
+        val blink = now() - hurtAt < 1000 && (now() / 90) % 2 == 0L
+        CreatureView(
+            partner.first,
+            Modifier
+                .offset { IntOffset((xAt(meZ, laneX) - box / 2).roundToInt(), (yAt(meZ) - box * 0.95f - jumpH - (if (sliding) 0f else bob)).roundToInt()) }
+                .size(boxDp)
+                .graphicsLayer {
+                    scaleY = if (sliding) 0.55f else 1f
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
+                    alpha = if (blink) 0.35f else 1f
+                    rotationZ = (lane - laneX) * -18f
+                },
+            stage = partner.second, cheerKey = ctl.solved, hitKey = ctl.flaws,
+        )
+    }
+}
+
+// ================================================================ Memory Flip Duel
+
+private class MCard(val id: Int, val pair: Int, val term: Boolean, val text: String, val clue: Clue) {
+    var up by mutableStateOf(false)
+    var owner by mutableIntStateOf(0) // 0 nobody yet, 1 you, 2 the Sensei
+}
+
+@Composable
+private fun MemoryDuel(kit: GameKit, ctl: GameCtl, playing: Boolean, partner: Pair<Species, Int>, foe: Species, pairs: Int) {
+    val cards = remember {
+        kit.deal(pairs).flatMapIndexed { i, c ->
+            listOf(MCard(i * 2, i, true, c.answer, c), MCard(i * 2 + 1, i, false, c.clue.let { if (it.length > 90) it.take(88).substringBeforeLast(' ') + "…" else it }, c))
+        }.shuffled()
+    }
+    var turn by remember { mutableIntStateOf(1) }
+    val picked = remember { mutableStateListOf<MCard>() }
+    var mine by remember { mutableIntStateOf(0) }
+    var theirs by remember { mutableIntStateOf(0) }
+    var busy by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf("") }
+    var hitFoe by remember { mutableIntStateOf(0) }
+    var hitMe by remember { mutableIntStateOf(0) }
+    val known = remember { HashSet<Int>() }
+    val scope = rememberCoroutineScope()
+    // The Sensei remembers most of what it sees, not all of it.
+    fun glimpse(c: MCard) {
+        if (Random.nextFloat() < 0.6f) known.add(c.id)
+    }
+    fun finishIfDone() {
+        if (cards.any { it.owner == 0 }) return
+        ctl.stars = when {
+            mine <= theirs -> if (mine == theirs) 1 else 0
+            mine - theirs >= 4 -> 3
+            mine - theirs >= 2 -> 2
+            else -> 1
+        }
+        ctl.won = mine >= theirs
+    }
+    suspend fun resolve(by: Int): Boolean {
+        val a = picked[0]
+        val b = picked[1]
+        busy = true
+        delay(500)
+        if (a.pair == b.pair) {
+            a.owner = by
+            b.owner = by
+            if (by == 1) {
+                mine++
+                hitFoe++
+                note = ""
+                Sound.play(Sound.Fx.HIT)
+                ctl.solve(a.clue, 0, label = "MATCH!")
+            } else {
+                theirs++
+                hitMe++
+                Sound.play(Sound.Fx.HIT, 0.8f, 0.8f)
+                Sound.play(Sound.Fx.LAUGH, 0.5f)
+            }
+            picked.clear()
+            busy = false
+            finishIfDone()
+            return true
+        }
+        if (by == 1) {
+            val t = listOf(a, b).firstOrNull { it.term }
+            val m = listOf(a, b).firstOrNull { !it.term }
+            note = if (t != null && m != null) "✗ That meaning isn't ${t.text}" else "✗ Not a pair: a term goes with its meaning"
+            ctl.slip(t?.clue, heart = false)
+        }
+        delay(if (by == 1) 1200 else 1400) // a moment to remember where they are
+        a.up = false
+        b.up = false
+        picked.clear()
+        busy = false
+        return false
+    }
+    fun tap(c: MCard) {
+        if (!playing || busy || turn != 1 || c.up || c.owner != 0 || picked.size >= 2) return
+        c.up = true
+        glimpse(c)
+        picked.add(c)
+        Sound.play(Sound.Fx.WHOOSH, 0.35f, 1.7f)
+        if (picked.size == 2) scope.launch {
+            if (!resolve(1) && ctl.won == null) turn = 2
+        }
+    }
+    LaunchedEffect(turn, playing) {
+        if (turn != 2 || !playing) return@LaunchedEffect
+        while (turn == 2 && ctl.won == null) {
+            delay(750)
+            val open = cards.filter { it.owner == 0 }
+            if (open.size < 2) break
+            val pairKnown = open.filter { it.id in known }.groupBy { it.pair }.values.firstOrNull { it.size == 2 }
+            val first = if (pairKnown != null && Random.nextFloat() < 0.85f) pairKnown[0] else (open.filter { it.id !in known }.ifEmpty { open }).random()
+            first.up = true
+            glimpse(first)
+            picked.add(first)
+            Sound.play(Sound.Fx.WHOOSH, 0.35f, 1.4f)
+            delay(700)
+            val mate = open.first { it !== first && it.pair == first.pair }
+            val rest = open.filter { it !== first }
+            val second = if (mate.id in known && Random.nextFloat() < 0.8f) mate else (rest.filter { it.id !in known }.ifEmpty { rest }).random()
+            second.up = true
+            glimpse(second)
+            picked.add(second)
+            Sound.play(Sound.Fx.WHOOSH, 0.35f, 1.4f)
+            if (!resolve(2)) turn = 1
+        }
+    }
+    Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CreatureView(foe, Modifier.size(54.dp), faceLeft = true, hitKey = hitFoe, cheerKey = hitMe)
+            Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                Text("Sensei · $theirs " + if (theirs == 1) "pair" else "pairs", color = Paper, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                if (turn == 2) Text("thinking…", color = Bad, fontSize = 12.sp, modifier = Modifier.floaty())
+            }
+        }
+        val cols = if (cards.size > 8) 3 else 2
+        val rows = (cards.size + cols - 1) / cols
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (r in 0 until rows) {
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (c in 0 until cols) {
+                        val card = cards.getOrNull(r * cols + c)
+                        if (card == null) Spacer(Modifier.weight(1f)) else FlipCard(card, Modifier.weight(1f).fillMaxSize()) { tap(card) }
+                    }
+                }
+            }
+        }
+        if (note.isNotEmpty()) Text(note, color = Bad, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CreatureView(partner.first, Modifier.size(54.dp), stage = partner.second, hitKey = hitMe, cheerKey = hitFoe)
+            Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                Text("You · $mine " + if (mine == 1) "pair" else "pairs", color = Paper, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                if (turn == 1 && ctl.won == null) Text("Your turn: flip two", color = Gold, fontSize = 12.sp)
+            }
         }
     }
 }
 
-// ================================================================ Sumo Roll
-
-private class Ball(var x: Float, var y: Float, val r: Float, val mass: Float) {
-    var vx = 0f
-    var vy = 0f
-}
-
-private class Pad(val x: Float, val y: Float, val answer: String, val text: TextLayoutResult)
-
 @Composable
-private fun SumoRoll(kit: GameKit, ctl: GameCtl, playing: Boolean, partner: Pair<Species, Int>, foe: Species) {
-    val tm = rememberTextMeasurer()
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val w = constraints.maxWidth.toFloat()
-        val h = constraints.maxHeight.toFloat()
-        val cx = w / 2
-        val cy = h * 0.52f
-        val ring = min(w, h) * 0.44f
-        val me = remember { Ball(cx, cy + ring * 0.3f, ring * 0.12f, 1f) }
-        val them = remember { Ball(cx, cy - ring * 0.4f, ring * 0.14f, 1.5f) }
-        val pads = remember { mutableListOf<Pad>() }
-        val sparks = remember { mutableListOf<Spark>() }
-        var stick by remember { mutableStateOf<Pair<Offset, Offset>?>(null) }
-        var stunned by remember { mutableStateOf(0f) }
-        var foeDash by remember { mutableStateOf(2.5f) }
-        var padWait by remember { mutableStateOf(0f) }
-        var ringOut by remember { mutableStateOf("") }
-        var ringOutAt by remember { mutableLongStateOf(0L) }
-        fun place() {
-            val c = ctl.clue ?: return
-            pads.clear()
-            val answers = (listOf(c.answer) + kit.decoys(c, 2)).shuffled()
-            val rot = Random.nextFloat() * 6.283f
-            answers.forEachIndexed { i, a ->
-                val ang = rot + i * 2.094f
-                pads.add(Pad(cx + cos(ang) * ring * 0.58f, cy + sin(ang) * ring * 0.58f, a, label(tm, a, ring * 0.62f, 11f, termColor(a), 2)))
+private fun FlipCard(card: MCard, modifier: Modifier, onTap: () -> Unit) {
+    val rot by androidx.compose.animation.core.animateFloatAsState(
+        if (card.up || card.owner != 0) 180f else 0f, androidx.compose.animation.core.spring(dampingRatio = 0.7f, stiffness = 260f), label = "flip",
+    )
+    val gone by androidx.compose.animation.core.animateFloatAsState(if (card.owner != 0) 1f else 0f, tween(500), label = "won")
+    Box(
+        modifier
+            .graphicsLayer {
+                rotationY = rot
+                cameraDistance = 14f * density
+                val s = 1f - 0.12f * gone
+                scaleX = s
+                scaleY = s
+                alpha = 1f - 0.55f * gone
             }
-        }
-        if (pads.isEmpty()) place()
-        val padR = ring * 0.22f
-        val tick = frames(playing) { dt ->
-            sparks.step(dt)
-            stunned = (stunned - dt).coerceAtLeast(0f)
-            // You: a drag is a joystick.
-            stick?.let { (a, b) ->
-                if (stunned <= 0f) {
-                    val dx = b.x - a.x
-                    val dy = b.y - a.y
-                    val len = hypot(dx, dy).coerceAtLeast(1f)
-                    val k = (len / (ring * 0.35f)).coerceAtMost(1f)
-                    me.vx += dx / len * k * ring * 2.6f * dt
-                    me.vy += dy / len * k * ring * 2.6f * dt
-                }
-            }
-            // The Sensei: rolls at you, and lunges now and then.
-            val fx = me.x - them.x
-            val fy = me.y - them.y
-            val fl = hypot(fx, fy).coerceAtLeast(1f)
-            them.vx += fx / fl * ring * 1.15f * dt
-            them.vy += fy / fl * ring * 1.15f * dt
-            foeDash -= dt
-            if (foeDash <= 0f) {
-                them.vx += fx / fl * ring * 1.4f
-                them.vy += fy / fl * ring * 1.4f
-                foeDash = 2.2f + Random.nextFloat() * 1.6f
-                Sound.play(Sound.Fx.WHOOSH, 0.5f)
-            }
-            for (b in listOf(me, them)) {
-                val f = exp(-1.7f * dt)
-                b.vx *= f
-                b.vy *= f
-                b.x += b.vx * dt
-                b.y += b.vy * dt
-            }
-            // Bump.
-            val dx = them.x - me.x
-            val dy = them.y - me.y
-            val dist = hypot(dx, dy)
-            val minD = me.r + them.r
-            if (dist < minD && dist > 0.01f) {
-                val nx = dx / dist
-                val ny = dy / dist
-                val rel = (me.vx - them.vx) * nx + (me.vy - them.vy) * ny
-                if (rel > 0) {
-                    val j = (1.25f * rel) / (1 / me.mass + 1 / them.mass)
-                    me.vx -= j / me.mass * nx
-                    me.vy -= j / me.mass * ny
-                    them.vx += j / them.mass * nx
-                    them.vy += j / them.mass * ny
-                    if (rel > ring * 0.5f) Sound.play(Sound.Fx.HIT, 0.6f)
-                }
-                val push = (minD - dist) / 2
-                me.x -= nx * push
-                me.y -= ny * push
-                them.x += nx * push
-                them.y += ny * push
-            }
-            // Out of the ring.
-            if (hypot(me.x - cx, me.y - cy) > ring) {
-                sparks.burst(Offset(me.x, me.y), Bad, 16)
-                ringOut = "Ring out!"
-                ringOutAt = now()
-                ctl.hurt()
-                me.x = cx; me.y = cy; me.vx = 0f; me.vy = 0f
-                them.x = cx; them.y = cy - ring * 0.6f; them.vx = 0f; them.vy = 0f
-            }
-            if (hypot(them.x - cx, them.y - cy) > ring) {
-                sparks.burst(Offset(them.x, them.y), Gold, 20)
-                ringOut = "Knocked it out!"
-                ringOutAt = now()
-                ctl.point()
-                them.x = cx; them.y = cy - ring * 0.6f; them.vx = 0f; them.vy = 0f
-            }
-            // The answer pads.
-            padWait = (padWait - dt).coerceAtLeast(0f)
-            if (padWait <= 0f) {
-                val c = ctl.clue
-                val on = pads.firstOrNull { hypot(it.x - me.x, it.y - me.y) < padR * 0.75f }
-                if (on != null && c != null) {
-                    if (on.answer == c.answer) {
-                        sparks.burst(Offset(on.x, on.y), Gold, 20)
-                        // A shockwave shoves the Sensei away.
-                        val ax = them.x - on.x
-                        val ay = them.y - on.y
-                        val al = hypot(ax, ay).coerceAtLeast(1f)
-                        them.vx += ax / al * ring * 1.6f
-                        them.vy += ay / al * ring * 1.6f
-                        ctl.point()
-                        ctl.clue = kit.pick(c)
-                        place()
-                        padWait = 0.6f
-                    } else {
-                        // A zap: it throws you back toward the middle (not out of the ring) and costs a heart.
-                        sparks.burst(Offset(on.x, on.y), Bad, 12)
-                        Sound.play(Sound.Fx.ZAP, 0.7f)
-                        val ax = cx - on.x
-                        val ay = cy - on.y
-                        val al = hypot(ax, ay).coerceAtLeast(1f)
-                        me.vx = ax / al * ring * 1.2f
-                        me.vy = ay / al * ring * 1.2f
-                        stunned = 0.6f
-                        padWait = 1f
-                        ctl.hurt()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onTap),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (rot <= 90f) {
+            // The back: a wave pattern and the dojo mark.
+            Canvas(Modifier.fillMaxSize()) {
+                drawRect(Brush.linearGradient(listOf(Color(0xFF3B2A6E), Color(0xFF1C1440)), Offset.Zero, Offset(size.width, size.height)))
+                val r = size.minDimension * 0.18f
+                var y = 0f
+                var row = 0
+                while (y < size.height + r) {
+                    var x = if (row % 2 == 0) 0f else r
+                    while (x < size.width + r) {
+                        for (k in 3 downTo 1) drawArc(Color.White.copy(alpha = 0.06f * k), 180f, 180f, false, Offset(x - r * k / 3f, y - r * k / 3f), Size(r * 2 * k / 3f, r * 2 * k / 3f), style = Stroke(1.2f * density))
+                        x += r * 2
                     }
+                    y += r * 0.9f
+                    row++
                 }
+                drawRoundRect(Gold.copy(alpha = 0.5f), Offset(4 * density, 4 * density), Size(size.width - 8 * density, size.height - 8 * density), CornerRadius(9 * density), style = Stroke(1.5f * density))
             }
-        }
-        Canvas(
-            Modifier
-                .fillMaxSize()
-                .pointerInput(playing) {
-                    if (!playing) return@pointerInput
-                    detectDragGestures(
-                        onDragStart = { p -> stick = p to p },
-                        onDragEnd = { stick = null },
-                        onDragCancel = { stick = null },
-                    ) { change, _ ->
-                        change.consume()
-                        stick = stick?.let { it.first to change.position }
-                    }
-                },
-        ) {
-            tick
-            // The ring: a straw-rope circle on sand.
-            drawCircle(Color(0xFFD9B26F), ring, Offset(cx, cy))
-            drawCircle(Color(0xFFC49A55), ring * 0.98f, Offset(cx, cy), style = Stroke(ring * 0.05f))
-            drawCircle(Color(0xFFE9CC8E), ring * 0.8f, Offset(cx, cy), alpha = 0.4f)
-            for (p in pads) {
-                val c = Offset(p.x, p.y)
-                drawCircle(Color(0xFF6C4BD8), padR, c, alpha = 0.85f)
-                drawCircle(Color.White, padR, c, alpha = 0.7f, style = Stroke(3f * density))
-                textAt(p.text, c)
+            Text("修", color = Gold.copy(alpha = 0.8f), fontSize = 26.sp, fontWeight = FontWeight.Black)
+        } else {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { rotationY = 180f }
+                    .background(if (card.term) Color(0xFF221A33) else Paper)
+                    .border(2.dp, if (card.owner == 1) Good else if (card.owner == 2) Bad else if (card.term) termColor(card.text) else Color(0xFF7A4E1C), RoundedCornerShape(12.dp))
+                    .padding(6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (card.term) {
+                    Text(card.text, color = termColor(card.text), fontWeight = FontWeight.Black, fontSize = 15.sp, lineHeight = 18.sp, textAlign = TextAlign.Center)
+                } else {
+                    Text(card.text, color = Ink, fontSize = 11.sp, lineHeight = 13.sp, textAlign = TextAlign.Center)
+                }
+                if (card.owner != 0) Text(if (card.owner == 1) "🗡" else "👹", fontSize = 14.sp, modifier = Modifier.align(Alignment.TopEnd))
             }
-            stick?.let { (a, b) ->
-                drawCircle(Color.White.copy(alpha = 0.15f), ring * 0.35f, a)
-                val dx = b.x - a.x
-                val dy = b.y - a.y
-                val l = hypot(dx, dy).coerceAtLeast(1f)
-                val k = min(l, ring * 0.35f)
-                drawCircle(Color.White.copy(alpha = 0.5f), ring * 0.1f, Offset(a.x + dx / l * k, a.y + dy / l * k))
-            }
-            for (b in listOf(them, me)) drawOval(Color.Black.copy(alpha = 0.25f), Offset(b.x - b.r, b.y + b.r * 0.55f), Size(b.r * 2, b.r * 0.7f))
-            drawSparks(sparks)
-        }
-        val density = LocalDensity.current
-        CreatureView(
-            foe,
-            Modifier.offset { tick; IntOffset((them.x - them.r * 1.3f).roundToInt(), (them.y - them.r * 1.9f).roundToInt()) }.size(with(density) { (them.r * 2.6f).toDp() }),
-            faceLeft = true, hitKey = ctl.score,
-        )
-        CreatureView(
-            partner.first,
-            Modifier.offset { tick; IntOffset((me.x - me.r * 1.3f).roundToInt(), (me.y - me.r * 1.9f).roundToInt()) }.size(with(density) { (me.r * 2.6f).toDp() }),
-            stage = partner.second, hitKey = ctl.hearts, cheerKey = ctl.score, tremble = stunned > 0f,
-        )
-        if (ringOut.isNotEmpty() && now() - ringOutAt < 1200) {
-            Text(
-                ringOut, color = if (ringOut.startsWith("Ring")) Bad else Gold, fontWeight = FontWeight.Black, fontSize = 26.sp,
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
-            )
         }
     }
 }
