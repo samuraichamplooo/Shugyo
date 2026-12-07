@@ -125,6 +125,8 @@ fun ExamSetupScreen(deckId: String) {
     val partner = if (hasPartner) Creatures.partner() else null
 
     var selected by remember { mutableStateOf(setOf(deck.id)) }
+    /** Book sections picked (keys from Exam.sectionKey); none for a set means all of its sections. */
+    var sections by remember { mutableStateOf(setOf<String>()) }
     var count by remember { mutableIntStateOf(50) }
     var pace by remember { mutableIntStateOf(1) }       // 0 untimed, 1 one minute each, 2 forty-five seconds each
     var weakFirst by remember { mutableStateOf(false) }
@@ -132,7 +134,12 @@ fun ExamSetupScreen(deckId: String) {
     var written by remember { mutableStateOf(false) }
     var battle by remember { mutableStateOf(dev.shugyo.data.Prefs.current.examBattle) }
     val chosen = decks.filter { it.id in selected }
-    val pool = chosen.sumOf { d -> d.questions.count { trueFalse || it.type != dev.shugyo.data.QType.TF } }
+    val only = sections.filter { key -> chosen.any { key.startsWith(it.id + "|") } }.toSet()
+    val pool = chosen.sumOf { d ->
+        val qs = if (only.none { it.startsWith(d.id + "|") }) d.questions
+        else Exam.objectivesFor(d, only).flatMap { d.questionsFor(it) }.distinctBy { it.id }
+        qs.count { trueFalse || it.type != dev.shugyo.data.QType.TF }
+    }
     val history = remember(deck.id, Exam.current?.finished) { Exam.history().filter { r -> r.deckIds.any { id -> decks.any { it.id == id } } }.reversed() }
     val running = Exam.current?.takeIf { !it.finished }
 
@@ -190,7 +197,10 @@ fun ExamSetupScreen(deckId: String) {
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .background(if (on) CardHigh else Card)
-                        .clickable { selected = if (on && selected.size > 1) selected - d.id else selected + d.id }
+                        .clickable {
+                            selected = if (on && selected.size > 1) selected - d.id else selected + d.id
+                            if (d.id !in selected) sections = sections.filterNot { it.startsWith(d.id + "|") }.toSet()
+                        }
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -201,6 +211,32 @@ fun ExamSetupScreen(deckId: String) {
                     Column(Modifier.weight(1f)) {
                         Text(d.title, color = Paper, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text("${d.objectives.size} objectives · ${d.questions.size} questions", color = Faint, fontSize = 12.sp)
+                    }
+                }
+            }
+
+            // Which book sections: all of them, or just the ones you pick (like 14.1 and 14.2).
+            val withSections = chosen.filter { d -> d.objectives.any { it.section.isNotBlank() } }
+            if (withSections.isNotEmpty()) {
+                item { SectionLabel("Sections") }
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            if (only.isEmpty()) "Tested on every section. Tap sections to test just those."
+                            else "Tested on ${only.size} section" + (if (only.size == 1) "" else "s") + " only.",
+                            color = Faint, fontSize = 13.sp,
+                        )
+                        for (d in withSections) {
+                            if (withSections.size > 1) Text(d.title, color = Soft, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val mine = only.filter { it.startsWith(d.id + "|") }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Chip("All sections", mine.isEmpty()) { sections = sections.filterNot { it.startsWith(d.id + "|") }.toSet() }
+                                d.objectives.map { it.section }.filter { it.isNotBlank() }.distinct().forEach { sec ->
+                                    val key = Exam.sectionKey(d.id, sec)
+                                    Chip(sectionChip(sec), key in sections) { sections = if (key in sections) sections - key else sections + key }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -266,18 +302,21 @@ fun ExamSetupScreen(deckId: String) {
                 BigButton(
                     if (battle) "⚔️ Challenge ${boss.name} ($n questions)" else "📝 Start the exam ($n questions)",
                     {
-                        val items = Exam.pick(chosen, count, weakFirst, trueFalse)
-                        val wr = if (written) Exam.written(chosen, 3) else emptyList()
+                        val items = Exam.pick(chosen, count, weakFirst, trueFalse, only = only)
+                        val wr = if (written) Exam.written(chosen, 3, only = only) else emptyList()
+                        val secNames = only.map { it.substringAfter('|') }.map { s -> s.substringBefore(' ').takeIf { n -> n.any(Char::isDigit) } ?: s.take(20) }
                         val secs = when (pace) {
                             1 -> items.size * 60
                             2 -> items.size * 45
                             else -> 0
                         }
+                        val setName = if (chosen.size == 1) chosen[0].title else "${chosen.size} sets"
                         Exam.current = ExamSession(
                             chosen.map { it.id },
-                            if (chosen.size == 1) chosen[0].title else "${chosen.size} sets",
+                            if (secNames.isEmpty()) setName else "$setName · " + (if (secNames.size == 1) "Section " else "Sections ") + secNames.sorted().joinToString(", "),
                             items, wr, if (secs > 0) secs + wr.size * 180 else 0,
                             battle = battle,
+                            partial = only.isNotEmpty(),
                         )
                         Nav.go(Route.Exam)
                     },
@@ -872,4 +911,10 @@ private fun ReviewCard(s: ExamSession, i: Int) {
             RichText(q.explain, color = Soft, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp))
         }
     }
+}
+
+/** A section's chip: its number and the start of its title ("14.1 The Lymphatic Sys…"). */
+private fun sectionChip(section: String): String {
+    val t = section.trim()
+    return if (t.length <= 30) t else t.take(28).trimEnd() + "…"
 }

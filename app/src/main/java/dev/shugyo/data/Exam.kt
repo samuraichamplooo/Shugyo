@@ -42,6 +42,8 @@ class ExamSession(
     val seconds: Int,
     /** A boss battle: each answer locks in and lands as a hit (or a counter) right away. */
     val battle: Boolean = false,
+    /** Only some sections were on it (so it doesn't count as your best on the whole set). */
+    val partial: Boolean = false,
 ) {
     val startedAt = System.currentTimeMillis()
     val picked = mutableStateMapOf<Int, Set<Int>>()
@@ -98,9 +100,21 @@ object Exam {
         else -> "F"
     }
 
+    /** Key for one book section of a set, for [only]. */
+    fun sectionKey(deckId: String, section: String) = "$deckId|$section"
+
     /**
-     * Picks [count] questions (0 = all) spread evenly over every objective of [decks], so the whole
-     * chapter is tested. Within an objective it prefers questions about terms not asked yet (no
+     * The objectives of [d] on the exam: the sections picked for it in [only] (keys from [sectionKey]),
+     * or all of them when none are picked for this set.
+     */
+    fun objectivesFor(d: Deck, only: Set<String>): List<Objective> {
+        val mine = only.filter { it.startsWith(d.id + "|") }.map { it.substringAfter('|') }.toSet()
+        return if (mine.isEmpty()) d.objectives else d.objectives.filter { it.section in mine }
+    }
+
+    /**
+     * Picks [count] questions (0 = all) spread evenly over every objective of [decks] (just the sections in
+     * [only], if any are picked), so the whole chapter is tested. Within an objective it prefers questions about terms not asked yet (no
      * near-repeats); with [weakFirst], questions you've missed or never seen come first.
      */
     fun pick(
@@ -109,11 +123,12 @@ object Exam {
         weakFirst: Boolean,
         trueFalse: Boolean,
         rnd: Random = Random,
+        only: Set<String> = emptySet(),
     ): List<ExamItem> {
         val groups = ArrayList<MutableList<ExamItem>>()
         for (d in decks) {
             val p = Store.progress(d.id)
-            for (o in d.objectives) {
+            for (o in objectivesFor(d, only)) {
                 val qs = d.questionsFor(o).filter { trueFalse || it.type != QType.TF }
                     .ifEmpty { d.questionsFor(o) }
                 if (qs.isEmpty()) continue
@@ -151,8 +166,8 @@ object Exam {
     }
 
     /** A few "explain it in your own words" questions, from different objectives. */
-    fun written(decks: List<Deck>, count: Int, rnd: Random = Random): List<WrittenItem> =
-        decks.flatMap { d -> d.objectives.filter { it.lesson.isNotEmpty() }.map { d to it } }
+    fun written(decks: List<Deck>, count: Int, rnd: Random = Random, only: Set<String> = emptySet()): List<WrittenItem> =
+        decks.flatMap { d -> objectivesFor(d, only).filter { it.lesson.isNotEmpty() }.map { d to it } }
             .shuffled(rnd).take(count)
             .map { (d, o) -> WrittenItem(d.id, o.id, "In your own words: ${o.text.trim().trimEnd('.')}.") }
 
@@ -187,14 +202,26 @@ object Exam {
 
     // ---------------------------------------------------------------- history
 
-    data class Record(val time: Long, val deckIds: List<String>, val title: String, val right: Int, val total: Int, val percent: Int, val seconds: Int)
+    data class Record(
+        val time: Long,
+        val deckIds: List<String>,
+        val title: String,
+        val right: Int,
+        val total: Int,
+        val percent: Int,
+        val seconds: Int,
+        val partial: Boolean = false,
+    )
 
     private val file get() = File(App.instance.filesDir, "exams.json")
 
     fun history(): List<Record> = try {
         if (!file.exists()) emptyList()
         else objects(JSONArray(file.readText())).map {
-            Record(it.optLong("time"), it.strList("decks"), it.str("title"), it.optInt("right"), it.optInt("total"), it.optInt("percent"), it.optInt("seconds"))
+            Record(
+                it.optLong("time"), it.strList("decks"), it.str("title"), it.optInt("right"), it.optInt("total"),
+                it.optInt("percent"), it.optInt("seconds"), it.optBoolean("partial"),
+            )
         }
     } catch (e: Exception) {
         emptyList()
@@ -202,7 +229,7 @@ object Exam {
 
     fun historyFor(deckId: String) = history().filter { deckId in it.deckIds }
 
-    fun best(deckId: String): Record? = historyFor(deckId).filter { it.deckIds.size == 1 }.maxByOrNull { it.percent }
+    fun best(deckId: String): Record? = historyFor(deckId).filter { it.deckIds.size == 1 && !it.partial }.maxByOrNull { it.percent }
 
     /** Saves a finished exam, records each answer in your progress (so missed ones come back), awards XP once. */
     fun finish(s: ExamSession): Int {
@@ -220,7 +247,7 @@ object Exam {
             touched.add(it.deckId)
         }
         touched.forEach { Store.progressChanged(it) }
-        val rec = Record(System.currentTimeMillis(), s.deckIds, s.title, s.right, s.total, s.percent, s.usedSeconds)
+        val rec = Record(System.currentTimeMillis(), s.deckIds, s.title, s.right, s.total, s.percent, s.usedSeconds, s.partial)
         try {
             val all = (history() + rec).takeLast(60)
             file.writeText(
@@ -228,6 +255,7 @@ object Exam {
                     all.map {
                         JSONObject().put("time", it.time).put("decks", JSONArray(it.deckIds)).put("title", it.title)
                             .put("right", it.right).put("total", it.total).put("percent", it.percent).put("seconds", it.seconds)
+                            .put("partial", it.partial)
                     }
                 ).toString()
             )
