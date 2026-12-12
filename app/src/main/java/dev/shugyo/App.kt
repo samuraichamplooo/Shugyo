@@ -34,6 +34,7 @@ class App : Application() {
         Store.init(this)
         Basket.init(this)
         dev.shugyo.game.Sound.init(this)
+        dev.shugyo.voice.OnDevice.refresh(this)
     }
 
     companion object {

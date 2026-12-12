@@ -32,7 +32,9 @@ data class Settings(
     val musicTrack: String = "",
     val pressure: Boolean = false,           // trials and boss exams: every question timed             // battle music: "" each mode its own track, else a track id (Sound.tracks)
     val teachStyle: Int = 0,                 // lesson "Teach your partner": 0 explain in your own words (AI-graded), 1 fill in the blanks
-    val podStudio: Boolean = true,           // podcast: natural Gemini voices (false: the phone's own voices)
+    val podStudio: Boolean = false,          // podcast: older Gemini studio recordings (replaced by the on-device voices)
+    val podSensei: Int = 16,                 // podcast: Sensei's on-device voice (Kokoro am_michael; ids as in Yomiage)
+    val podPartner: Int = 3,                 // podcast: your partner's on-device voice (Kokoro af_heart)
     val voiceSensei: String = "Charon",      // Gemini voice for Sensei
     val voicePartner: String = "Zephyr",     // Gemini voice for your partner
     val ttsModel: String = "",               // last Gemini speech model that worked
@@ -80,7 +82,10 @@ object Prefs {
             soundOn = sp.getBoolean("soundOn", d.soundOn),
             musicOn = sp.getBoolean("musicOn", d.musicOn),
             cardKinds = sp.getString("cardKinds", d.cardKinds) ?: d.cardKinds,
-            podStudio = sp.getBoolean("podStudio", d.podStudio),
+            // A new key: the Gemini studio voices are off for everyone now (the on-device voices replace them).
+            podStudio = sp.getBoolean("podStudio2", d.podStudio),
+            podSensei = sp.getInt("podSensei", d.podSensei),
+            podPartner = sp.getInt("podPartner", d.podPartner),
             teachStyle = sp.getInt("teachStyle", d.teachStyle),
             musicTrack = sp.getString("musicTrack", d.musicTrack) ?: "",
             pressure = sp.getBoolean("pressure", d.pressure),
@@ -125,7 +130,9 @@ object Prefs {
             .putBoolean("soundOn", s.soundOn)
             .putBoolean("musicOn", s.musicOn)
             .putString("cardKinds", s.cardKinds)
-            .putBoolean("podStudio", s.podStudio)
+            .putBoolean("podStudio2", s.podStudio)
+            .putInt("podSensei", s.podSensei)
+            .putInt("podPartner", s.podPartner)
             .putInt("teachStyle", s.teachStyle)
             .putString("musicTrack", s.musicTrack)
             .putBoolean("pressure", s.pressure)

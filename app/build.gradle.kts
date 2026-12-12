@@ -15,6 +15,10 @@ android {
         applicationId = "dev.shugyo"
         minSdk = 30
         targetSdk = 34
+        // The on-device voices (sherpa-onnx) are built for 64-bit ARM phones.
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
         versionCode = buildNumber
         versionName = "1.0.$buildNumber"
     }
@@ -47,6 +51,10 @@ android {
         compose = true
     }
     packaging {
+        jniLibs {
+            // Store native libs uncompressed so the voice models' runtime loads fast.
+            useLegacyPackaging = false
+        }
         resources {
             excludes += listOf(
                 "/META-INF/{AL2.0,LGPL2.1}",
@@ -76,6 +84,8 @@ kotlin {
 
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.09.02")
+    // Unpacks the on-device voice packs (.tar.bz2) on the phone.
+    implementation("org.apache.commons:commons-compress:1.26.2")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")

@@ -42,6 +42,14 @@ import androidx.compose.ui.unit.sp
 import dev.shugyo.build.Episode
 import dev.shugyo.build.Podcasts
 import dev.shugyo.build.StudioAudio
+import dev.shugyo.voice.Accent
+import dev.shugyo.voice.KokoroPack
+import dev.shugyo.voice.ModelStatus
+import dev.shugyo.voice.OnDevice
+import dev.shugyo.voice.SupertonicPack
+import dev.shugyo.voice.Voice
+import dev.shugyo.voice.VoiceEngine
+import dev.shugyo.voice.Voices
 import dev.shugyo.data.Deck
 import dev.shugyo.data.Prefs
 import dev.shugyo.data.Store
@@ -160,42 +168,103 @@ private fun EpisodeCard(deck: Deck, section: String, title: String, sub: String,
     }
 }
 
-/** Studio voices on/off and the voice for each host (tap one to hear it). */
+/** The hosts' voices: the on-device voice packs (download once) and a voice for each host (tap one to hear it). */
 @Composable
 private fun VoicesCard(senseiName: String, partnerName: String) {
     val s by Prefs.settings.collectAsState()
-    val sample by StudioAudio.sample.collectAsState()
+    val sample by OnDevice.sample.collectAsState()
+    val kokoro by KokoroPack.status.collectAsState()
+    val supertonic by SupertonicPack.status.collectAsState()
     var open by remember { mutableIntStateOf(-1) }
-    val hasKey = s.geminiKey.isNotBlank()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(Unit) { OnDevice.refresh(ctx) }
     InkCard(Modifier.fillMaxWidth()) {
+        Text("🎙 Voices", color = Paper, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        Text(
+            "The same voices as Yomiage: Kokoro and Supertonic, running right on your phone. Free, offline, no limits. " +
+                "Each pack downloads once; until then, episodes use the phone's own voice.",
+            color = Faint, fontSize = 12.sp, lineHeight = 16.sp,
+        )
+        Spacer(Modifier.height(8.dp))
+        PackRow("Kokoro · 54 voices", "about 330 MB, once", kokoro, { KokoroPack.start(ctx) }, { KokoroPack.delete(ctx) })
+        val wantsSupertonic = Voices.byId(s.podSensei).engine == VoiceEngine.SUPERTONIC || Voices.byId(s.podPartner).engine == VoiceEngine.SUPERTONIC
+        if (wantsSupertonic || supertonic !is ModelStatus.Missing) {
+            PackRow("Supertonic · 10 voices", "a smaller download", supertonic, { SupertonicPack.start(ctx) }, { SupertonicPack.delete(ctx) })
+        }
+        Spacer(Modifier.height(6.dp))
+        HostVoice(senseiName, s.podSensei, open == 0) { open = if (open == 0) -1 else 0 }
+        if (open == 0) VoicePicker(s.podSensei, sample, "Hi, I'm your sensei. Let's make this chapter simple.") { v -> Prefs.update { it.copy(podSensei = v) } }
+        HostVoice(partnerName, s.podPartner, open == 1) { open = if (open == 1) -1 else 1 }
+        if (open == 1) VoicePicker(s.podPartner, sample, "And I'm your partner. Let's do this!") { v -> Prefs.update { it.copy(podPartner = v) } }
+    }
+}
+
+/** One voice pack: download it, watch it come in, or see that it's ready. */
+@Composable
+private fun PackRow(title: String, size: String, st: ModelStatus, onGet: () -> Unit, onDelete: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("🎙 Studio voices", color = Paper, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text(title, color = Paper, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                 Text(
-                    when {
-                        !hasKey -> "Natural, expressive AI hosts. Add your free Gemini key in Settings to turn them on; until then episodes use your phone's voices."
-                        s.podStudio -> "Natural, expressive hosts from Google's Gemini speech models. Each episode is recorded once with your Gemini key, then saved to play offline."
-                        else -> "Off: episodes use your phone's built-in voices."
+                    when (st) {
+                        is ModelStatus.Ready -> "✓ Ready on this phone"
+                        is ModelStatus.Downloading -> "Downloading… " + mb(st.bytes) + (if (st.total > 0) " of " + mb(st.total) else "")
+                        is ModelStatus.Unpacking -> "Unpacking… ${(st.fraction * 100).toInt()}%"
+                        is ModelStatus.Failed -> "⚠ " + st.message
+                        else -> "Not downloaded · $size"
                     },
-                    color = Faint, fontSize = 12.sp, lineHeight = 16.sp,
+                    color = when (st) {
+                        is ModelStatus.Ready -> Good
+                        is ModelStatus.Failed -> Bad
+                        else -> Faint
+                    },
+                    fontSize = 12.sp, lineHeight = 16.sp,
                 )
             }
-            Spacer(Modifier.width(8.dp))
-            Switch(s.podStudio, { v -> Prefs.update { it.copy(podStudio = v) } }, colors = SwitchDefaults.colors(checkedTrackColor = NotesColor))
+            when (st) {
+                is ModelStatus.Missing, is ModelStatus.Failed -> Text(
+                    if (st is ModelStatus.Failed) "Retry" else "Download", color = Ink, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(NotesColor)
+                        .clickable(onClick = onGet)
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                )
+                is ModelStatus.Ready -> Text(
+                    "Remove", color = Faint, fontSize = 12.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onDelete).padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+                else -> CircularProgressIndicator(Modifier.size(20.dp), color = NotesColor, strokeWidth = 2.dp)
+            }
         }
-        if (s.podStudio && hasKey) {
-            Spacer(Modifier.height(8.dp))
-            VoiceRow(senseiName, s.voiceSensei, open == 0) { open = if (open == 0) -1 else 0 }
-            if (open == 0) VoicePicker(s.voiceSensei, sample, sensei = true) { v -> Prefs.update { it.copy(voiceSensei = v) } }
-            VoiceRow(partnerName, s.voicePartner, open == 1) { open = if (open == 1) -1 else 1 }
-            if (open == 1) VoicePicker(s.voicePartner, sample, sensei = false) { v -> Prefs.update { it.copy(voicePartner = v) } }
-            if (sample.startsWith("⚠")) Text(sample, color = Bad, fontSize = 12.sp, lineHeight = 16.sp)
+        when (st) {
+            is ModelStatus.Downloading -> if (st.total > 0) Bar(st.bytes.toFloat() / st.total, NotesColor, Modifier.padding(top = 4.dp), height = 4.dp)
+            is ModelStatus.Unpacking -> Bar(st.fraction, NotesColor, Modifier.padding(top = 4.dp), height = 4.dp)
+            else -> {}
         }
     }
 }
 
+private fun mb(b: Long) = "${b / 1_048_576} MB"
+
+/** A voice's label: its name, where it's from, and how it sounds. */
+private fun voiceLabel(v: Voice): String = buildString {
+    append(v.name)
+    append(" · ")
+    append(
+        when {
+            v.engine == VoiceEngine.SUPERTONIC -> "Supertonic"
+            v.accent == Accent.UK -> "British"
+            v.accent == Accent.US -> "American"
+            else -> v.accent.label
+        },
+    )
+    append(if (v.female) ", female" else ", male")
+}
+
 @Composable
-private fun VoiceRow(host: String, voice: String, open: Boolean, onToggle: () -> Unit) {
+private fun HostVoice(host: String, voiceId: Int, open: Boolean, onToggle: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -206,41 +275,54 @@ private fun VoiceRow(host: String, voice: String, open: Boolean, onToggle: () ->
     ) {
         Column(Modifier.weight(1f)) {
             Text(host, color = Faint, fontSize = 12.sp, lineHeight = 16.sp)
-            Text("$voice · ${StudioAudio.voice(voice)?.about.orEmpty()}", color = Paper, fontWeight = FontWeight.SemiBold)
+            Text(voiceLabel(Voices.byId(voiceId)), color = Paper, fontWeight = FontWeight.SemiBold)
         }
         Text(if (open) "Done ▴" else "Change ▾", color = NotesColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
+/** Every English voice Yomiage has, best-liked first; tap one to pick it and hear it. */
 @Composable
-private fun VoicePicker(selected: String, sample: String, sensei: Boolean, onPick: (String) -> Unit) {
-    Column(Modifier.padding(bottom = 8.dp)) {
-        Text(
-            "Tap a voice to hear it and pick it. Hearing a voice the first time uses one Gemini request.",
-            color = Faint, fontSize = 11.sp, lineHeight = 15.sp,
+private fun VoicePicker(selected: Int, sample: String, line: String, onPick: (Int) -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val groups = remember {
+        val english = Voices.all.filter { it.accent == Accent.US || it.accent == Accent.UK }
+        listOf(
+            "TOP PICKS" to english.filter { it.top },
+            "AMERICAN" to english.filter { it.accent == Accent.US && !it.top },
+            "BRITISH" to english.filter { it.accent == Accent.UK && !it.top },
+            "SUPERTONIC" to Voices.supertonic,
         )
-        listOf(true to "DEEPER", false to "LIGHTER").forEach { (deep, label) ->
+    }
+    Column(Modifier.padding(bottom = 8.dp)) {
+        Text("Tap a voice to pick it and hear it. A voice needs its pack downloaded to be heard.", color = Faint, fontSize = 11.sp, lineHeight = 15.sp)
+        groups.forEach { (label, list) ->
             Spacer(Modifier.height(8.dp))
             Text(label, style = Label)
             Spacer(Modifier.height(4.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                StudioAudio.voices.filter { it.deep == deep }.forEach { v ->
-                    val on = v.name == selected
+                list.forEach { v ->
+                    val on = v.id == selected
+                    val installed = (if (v.engine == VoiceEngine.SUPERTONIC) SupertonicPack else KokoroPack).isReady(ctx)
                     Column(
                         Modifier
                             .clip(RoundedCornerShape(12.dp))
                             .background(if (on) NotesColor else CardHigh)
                             .clickable {
-                                onPick(v.name)
-                                StudioAudio.hear(v.name, sensei)
+                                onPick(v.id)
+                                if (installed) OnDevice.hear(v, line)
                             }
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                     ) {
                         Text(
-                            (if (sample == v.name) "⏳ " else "") + v.name,
+                            (if (sample == v.code) "🔊 " else "") + v.name,
                             color = if (on) Ink else Paper, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold,
                         )
-                        Text(v.about, color = if (on) Ink.copy(alpha = 0.7f) else Faint, fontSize = 11.sp, lineHeight = 14.sp)
+                        Text(
+                            (if (v.accent == Accent.UK && v.engine == VoiceEngine.KOKORO) "British" else if (v.engine == VoiceEngine.SUPERTONIC) "Natural" else "American") +
+                                (if (v.female) " · F" else " · M") + if (installed) "" else " · ⬇",
+                            color = if (on) Ink.copy(alpha = 0.7f) else Faint, fontSize = 11.sp, lineHeight = 14.sp,
+                        )
                     }
                 }
             }
@@ -293,31 +375,18 @@ private fun StudioRow(deckId: String, ep: Episode) {
 @Composable
 private fun StudioStatus(deckId: String, ep: Episode) {
     val settings by Prefs.settings.collectAsState()
-    val rec by StudioAudio.recording.collectAsState()
-    val version by StudioAudio.version.collectAsState()
-    val (have, total) = remember(ep, version, settings.voiceSensei, settings.voicePartner) { StudioAudio.progress(deckId, ep) }
-    val status = rec["$deckId|${ep.id}"]
-    val canRecord = settings.podStudio && settings.geminiKey.isNotBlank()
-    val info: Triple<String, androidx.compose.ui.graphics.Color, (() -> Unit)?> = when {
-        status != null && !status.startsWith("⚠") -> Triple("🎙 $status Playback switches over by itself.", Soft, null)
-        status != null -> Triple("$status Tap to try again.", Bad, {
-            StudioAudio.clearError(deckId, ep.id)
-            StudioAudio.record(deckId, ep.id)
-        })
-        settings.podStudio && total > 0 && have == total -> Triple("🎙 Studio voices", NotesColor, null)
-        canRecord -> Triple(
-            "📱 Phone voices" + (if (have > 0) " for ${total - have} of $total parts" else "") + " · Tap to record studio voices", Gold,
-            { StudioAudio.record(deckId, ep.id) },
-        )
-        else -> Triple("📱 Phone voices", Faint, null)
+    val st by PodcastPlayer.state.collectAsState()
+    val kokoro by KokoroPack.status.collectAsState()
+    val sv = Voices.byId(settings.podSensei)
+    val pv = Voices.byId(settings.podPartner)
+    val text = when {
+        st.studio -> "🎙 Studio recording"
+        kokoro is ModelStatus.Ready || SupertonicPack.isReady(dev.shugyo.App.instance) -> "🎙 ${sv.name} & ${pv.name} · on-device voices"
+        else -> "📱 Phone voice for now · download the Kokoro voices on the Podcasts screen"
     }
-    val action = info.third
     Text(
-        info.first, color = info.second, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 3,
-        modifier = Modifier
-            .padding(top = 4.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .then(if (action != null) Modifier.clickable(onClick = action) else Modifier),
+        text, color = if (text.startsWith("📱")) Gold else NotesColor, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2,
+        modifier = Modifier.padding(top = 4.dp),
     )
 }
 
@@ -378,6 +447,11 @@ fun EpisodeScreen(deckId: String, episodeId: String) {
     val sensei = remember(deck.id) { deck.objectives.firstOrNull()?.let { Creatures.sensei(deck, it) } }
     val playing = loaded != null && s.playing
     val list = rememberLazyListState()
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            OnDevice.preload(dev.shugyo.App.instance, Voices.byId(Prefs.current.podSensei))
+        }
+    }
     // Keep the line being spoken in view.
     LaunchedEffect(line) { list.animateScrollToItem((line + seg).coerceAtLeast(0)) }
 

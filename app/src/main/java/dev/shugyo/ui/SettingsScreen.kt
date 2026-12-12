@@ -192,11 +192,10 @@ fun SettingsScreen() {
                     if (!v) dev.shugyo.game.Sound.stopPreview()
                 }
                 if (s.musicOn) MusicPicker(s.musicTrack)
-                ToggleRow(
-                    "Podcast studio voices",
-                    "Natural Gemini voices for podcast episodes, recorded with your Gemini key and saved for offline listening. Pick the voices on a set's Podcast screen. Off: the phone's own voices.",
-                    s.podStudio,
-                ) { v -> Prefs.update { it.copy(podStudio = v) } }
+                Text(
+                    "🎙 Podcast voices: the same on-device Kokoro and Supertonic voices as Yomiage. Download them and pick each host's voice on a set's Podcast screen.",
+                    color = Faint, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(vertical = 6.dp),
+                )
                 ToggleRow(
                     "Calm motion",
                     "Still backgrounds, no bursts, and creatures that hold still. Saves a little battery.",
