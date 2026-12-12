@@ -91,7 +91,6 @@ fun moodFor(r: Route): Mood = when (r) {
     is Route.Report -> Mood(NotesColor, Gold, "査")
     is Route.ExamSetup, Route.Exam, Route.ExamResults -> Mood(Seal, Gold, "試")
     is Route.Trial -> Mood(BattleColor, Gold, "関")
-    is Route.Arcade -> Mood(Gold, BattleColor, "遊")
 }
 
 /**
@@ -107,7 +106,14 @@ fun Backdrop(route: Route) {
     val time = produceState(0f, lively) {
         if (!lively) return@produceState
         val start = withFrameMillis { it }
-        while (true) withFrameMillis { value = (it - start) / 1000f }
+        // Slow drifting needs only ~30 updates a second, not one per screen frame.
+        var last = 0L
+        while (true) withFrameMillis {
+            if (it - last >= 33) {
+                last = it
+                value = (it - start) / 1000f
+            }
+        }
     }
     val motes = remember { List(26) { Mote(Random(it * 7919)) } }
     Box(Modifier.fillMaxSize()) {
@@ -481,7 +487,13 @@ fun Modifier.floaty(px: Dp = 3.dp, periodMs: Int = 1800): Modifier = composed {
     val phase = remember { Random.nextInt(0, periodMs) }
     val time = produceState(0L) {
         val start = withFrameMillis { it }
-        while (true) withFrameMillis { value = it - start + phase }
+        var last = 0L
+        while (true) withFrameMillis {
+            if (it - last >= 33) {
+                last = it
+                value = it - start + phase
+            }
+        }
     }
     graphicsLayer {
         translationY = sin(time.value * 2f * PI.toFloat() / periodMs) * px.toPx()

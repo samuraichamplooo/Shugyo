@@ -16,8 +16,11 @@ import kotlinx.coroutines.flow.StateFlow
 object OnDevice {
     private const val TAG = "OnDevice"
     const val SAMPLE_RATE = 24000
-    /** Processor cores for the voice models: 4 keeps speech well ahead of playback. */
-    const val THREADS = 4
+    /**
+     * Processor cores for the voice models. 2 still makes speech faster than it plays (lines are made a few
+     * ahead), at half the load of 4, so a long episode with the screen off doesn't strain the phone.
+     */
+    const val THREADS = 2
 
     /** A podcast is playing (the models stay loaded). */
     @Volatile var busy = false
@@ -116,6 +119,67 @@ object OnDevice {
             } catch (e: Exception) {
                 // Fine.
             }
+        }
+    }
+}
+
+/**
+ * Lines already spoken, saved as audio (16-bit, 24 kHz) so listening again, jumping back or changing the
+ * speed never makes them twice. Up to about 300 MB; the least recently heard go first. In the app's cache,
+ * so Android can clear it if space runs short.
+ */
+object VoiceCache {
+    private const val LIMIT = 300L * 1024 * 1024
+    private var sinceTrim = 0
+
+    private fun dir(): java.io.File = java.io.File(App.instance.cacheDir, "podvoice").apply { mkdirs() }
+
+    fun key(voice: Voice, text: String): String {
+        val md = java.security.MessageDigest.getInstance("SHA-1")
+        val h = md.digest((voice.code + "|" + text).toByteArray())
+        return h.joinToString("") { "%02x".format(it) }
+    }
+
+    fun get(key: String): FloatArray? {
+        val f = java.io.File(dir(), "$key.pcm")
+        if (!f.exists()) return null
+        return try {
+            val b = f.readBytes()
+            val bb = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+            val out = FloatArray(bb.remaining())
+            for (i in out.indices) out[i] = bb.get(i) / 32768f
+            f.setLastModified(System.currentTimeMillis())
+            out
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    fun put(key: String, s: FloatArray) {
+        try {
+            val bb = java.nio.ByteBuffer.allocate(s.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            for (v in s) bb.putShort((v.coerceIn(-1f, 1f) * 32767f).toInt().toShort())
+            val f = java.io.File(dir(), "$key.pcm")
+            val tmp = java.io.File(dir(), "$key.tmp")
+            tmp.writeBytes(bb.array())
+            tmp.renameTo(f)
+            if (++sinceTrim >= 25) {
+                sinceTrim = 0
+                trim()
+            }
+        } catch (e: Exception) {
+            // Not saved; it's made again next time.
+        }
+    }
+
+    private fun trim() {
+        val files = dir().listFiles()?.filter { it.name.endsWith(".pcm") } ?: return
+        var total = files.sumOf { it.length() }
+        if (total <= LIMIT) return
+        for (f in files.sortedBy { it.lastModified() }) {
+            if (total <= LIMIT * 8 / 10) break
+            total -= f.length()
+            f.delete()
         }
     }
 }

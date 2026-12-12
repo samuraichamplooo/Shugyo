@@ -3,6 +3,7 @@ package dev.shugyo.game
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.PlaybackParams
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
@@ -10,11 +11,13 @@ import android.util.Log
 import dev.shugyo.App
 import dev.shugyo.voice.OnDevice
 import dev.shugyo.voice.Voice
+import dev.shugyo.voice.VoiceCache
 
 /**
  * Speaks an episode's lines with the on-device voices, from line [from] on. One thread makes each line's
- * audio a few lines ahead (reusing [cache]); another streams it out with natural pauses between
- * speakers. [lineAt] says which line is being heard right now, for the transcript.
+ * audio a few lines ahead (reusing [cache] and the saved lines in [VoiceCache], so nothing is made twice);
+ * another streams it out with natural pauses between speakers. Lines are always made at normal speed and
+ * played at [speed], so changing the speed costs nothing. [lineAt] says which line is being heard now.
  */
 internal class LineStream(
     private val texts: List<String>,
@@ -22,7 +25,7 @@ internal class LineStream(
     /** Lines that start a new part of the episode (a longer pause before them). */
     private val partStarts: Set<Int>,
     private val from: Int,
-    private val speed: Float,
+    @Volatile private var speed: Float,
     private val cache: MutableMap<String, FloatArray>,
     private val attrs: AudioAttributes,
     private val onEnd: () -> Unit,
@@ -41,11 +44,25 @@ internal class LineStream(
     @Volatile var warming = true
         private set
 
-    private fun key(i: Int) = "${voices[i].code}|$speed|${texts[i]}"
+    private fun key(i: Int) = "${voices[i].code}|${texts[i]}"
 
     fun start() {
-        Thread({ make() }, "podcast-voice").apply { priority = Thread.MAX_PRIORITY }.start()
+        Thread({ make() }, "podcast-voice").start()
         Thread({ play() }, "podcast-play").start()
+    }
+
+    /** Plays faster or slower from now on (the audio is stretched, the voice keeps its pitch). */
+    fun setSpeed(f: Float) {
+        speed = f
+        track?.let { applySpeed(it) }
+    }
+
+    private fun applySpeed(t: AudioTrack) {
+        try {
+            t.playbackParams = PlaybackParams().setSpeed(speed).setPitch(1f)
+        } catch (e: Exception) {
+            Log.w("LineStream", "speed not set", e)
+        }
     }
 
     fun pause() {
@@ -94,7 +111,7 @@ internal class LineStream(
 
     /** Makes the lines' audio, staying a few lines ahead of what's playing. */
     private fun make() {
-        Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+        Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT)
         val app = App.instance
         var i = from
         while (i < texts.size && !cancelled) {
@@ -103,11 +120,15 @@ internal class LineStream(
             }
             if (cancelled) break
             val k = key(i)
-            val audio = synchronized(cache) { cache[k] } ?: OnDevice.synth(app, texts[i], voices[i], speed)?.also {
+            val saved = VoiceCache.key(voices[i], texts[i])
+            val audio = synchronized(cache) { cache[k] }
+                ?: VoiceCache.get(saved)
+                ?: OnDevice.synth(app, texts[i], voices[i], 1f)?.also { VoiceCache.put(saved, it) }
+            if (audio != null) {
                 synchronized(cache) {
-                    cache[k] = it
-                    // Keep the cache small: the oldest lines go first.
-                    while (cache.size > 40) cache.remove(cache.keys.first())
+                    cache[k] = audio
+                    // Keep the in-memory copies few: the oldest lines go first.
+                    while (cache.size > 12) cache.remove(cache.keys.first())
                 }
             }
             if (audio == null) {
@@ -144,6 +165,7 @@ internal class LineStream(
             return
         }
         track = t
+        applySpeed(t)
         var written = 0L
         try {
             for (i in from until texts.size) {

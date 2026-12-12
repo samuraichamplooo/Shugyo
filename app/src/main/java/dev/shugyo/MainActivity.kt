@@ -23,11 +23,32 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        capRefreshRate()
         if (savedInstanceState == null) handle(intent)
         setContent {
             ShugyoTheme {
                 Root(this)
             }
+        }
+    }
+
+    /**
+     * Runs the app at 60 frames a second instead of the screen's 120: the battles and backgrounds look the
+     * same, and the phone does half the drawing work (Samsung flagged the app for high CPU use).
+     */
+    private fun capRefreshRate() {
+        try {
+            val d = display ?: return
+            val now = d.mode
+            val sixty = d.supportedModes
+                .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
+                .minByOrNull { kotlin.math.abs(it.refreshRate - 60f) }
+            window.attributes = window.attributes.also { a ->
+                if (sixty != null && sixty.refreshRate >= 50f) a.preferredDisplayModeId = sixty.modeId
+                a.preferredRefreshRate = 60f
+            }
+        } catch (e: Exception) {
+            // Keep the screen's own rate.
         }
     }
 

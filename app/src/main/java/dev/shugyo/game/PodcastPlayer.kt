@@ -415,6 +415,8 @@ object PodcastPlayer {
         main.removeCallbacks(ticker)
         main.removeCallbacks(follow)
         stream?.pause()
+        // Paused: the voice model may unload after a while instead of staying in memory.
+        OnDevice.busy = false
         try {
             mp?.pause()
         } catch (e: Exception) {
@@ -474,8 +476,8 @@ object PodcastPlayer {
     fun setSpeed(f: Float) {
         _state.value = current.copy(speed = f)
         if (current.onDevice) {
-            // The voices speak at the new speed from this line on.
-            if (current.playing) go(current.line) else stopStream()
+            // The audio already made just plays faster or slower: nothing is made again.
+            stream?.setSpeed(f)
             return
         }
         if (!current.playing) return
