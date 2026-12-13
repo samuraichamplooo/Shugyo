@@ -90,6 +90,7 @@ fun moodFor(r: Route): Mood = when (r) {
     is Route.Codex -> Mood(BattleColor, NotesColor, "図")
     is Route.Report -> Mood(NotesColor, Gold, "査")
     is Route.ExamSetup, Route.Exam, Route.ExamResults -> Mood(Seal, Gold, "試")
+    is Route.Outcomes -> Mood(LearnColor, Gold, "要")
     is Route.Trial -> Mood(BattleColor, Gold, "関")
 }
 

@@ -243,6 +243,14 @@ fun DeckScreen(deckId: String) {
                     ) { Nav.go(Route.Shop) }
                 }
             }
+            item {
+                Row(Modifier.enter(5), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ModeTile(
+                        "📋", "Outcome cards", "Every learning outcome answered step by step: rapid exam review", LearnColor,
+                        badge = "${deck.objectives.size} outcomes", modifier = Modifier.weight(1f),
+                    ) { Nav.go(Route.Outcomes(deck.id)) }
+                }
+            }
             if (deck.source.startsWith("http")) {
                 item {
                     Text(

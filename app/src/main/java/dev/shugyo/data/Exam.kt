@@ -58,6 +58,10 @@ class ExamSession(
     var grading by mutableStateOf(false)
     var gradeError by mutableStateOf("")
     var rewarded = false
+    /** Battle mode: HP your partner got back (Potions, bonus questions, a Revival Herb, blocked hits). */
+    var hpBack by mutableStateOf(0)
+    /** Battle mode: right answers that did no damage (your partner was dazed). */
+    var whiffs by mutableStateOf(0)
 
     val total get() = items.size
     val answered get() = items.indices.count { picked[it]?.isNotEmpty() == true }
@@ -79,9 +83,9 @@ class ExamSession(
     val lockedRight get() = locked.keys.count { isRight(it) }
     val lockedWrong get() = locked.keys.count { !isRight(it) }
     val bossMax get() = need.coerceAtLeast(1) * 10
-    val bossHp get() = (bossMax - lockedRight * 10).coerceAtLeast(0)
+    val bossHp get() = (bossMax - (lockedRight - whiffs) * 10).coerceIn(0, bossMax)
     val partnerMax get() = (total - need + 1).coerceAtLeast(1) * 10
-    val partnerHp get() = (partnerMax - lockedWrong * 10).coerceAtLeast(0)
+    val partnerHp get() = (partnerMax - lockedWrong * 10 + hpBack).coerceIn(0, partnerMax)
 
     val usedSeconds get() = (((if (finished) finishedAt else System.currentTimeMillis()) - startedAt) / 1000).toInt()
 }

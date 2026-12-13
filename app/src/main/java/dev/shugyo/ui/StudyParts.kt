@@ -118,18 +118,27 @@ fun QuestionCard(q: Question, st: QState, onChecked: (Boolean) -> Unit) {
         if (!st.checked) {
             val bag by dev.shugyo.data.Bag.state.collectAsState()
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (q.hint.isNotBlank()) {
-                    GhostButton("💡 Hint", { st.hint = true }, Modifier.weight(1f), enabled = !st.hint)
+                // A free hint on every question: its hint when it has one, otherwise one wrong choice crossed out.
+                val wrongLeft = q.choices.indices.filter { it !in q.answer && it !in st.gone }
+                if (q.hint.isNotBlank() || wrongLeft.size >= 2) {
+                    GhostButton("💡 Hint", {
+                        st.hint = true
+                        if (q.hint.isBlank()) {
+                            st.gone = st.gone + wrongLeft.random()
+                            st.picked = st.picked - st.gone
+                        }
+                        dev.shugyo.game.Sound.play(dev.shugyo.game.Sound.Fx.CHARGE, 0.5f, 1.4f)
+                    }, Modifier.weight(1f), enabled = !st.hint)
                 }
                 // A Smoke Bomb clears two wrong choices (one-answer questions with four or more choices).
-                if (!q.isMulti && q.choices.size >= 4 && st.gone.isEmpty() && bag.smoke > 0) {
+                if (!q.isMulti && q.choices.size >= 4 && q.choices.indices.count { it !in q.answer && it !in st.gone } >= 3) {
                     GhostButton("💨 ×${bag.smoke}", {
                         if (dev.shugyo.data.Bag.use("smoke")) {
-                            st.gone = q.choices.indices.filter { it !in q.answer }.shuffled().take(2).toSet()
+                            st.gone = st.gone + q.choices.indices.filter { it !in q.answer && it !in st.gone }.shuffled().take(2)
                             st.picked = st.picked - st.gone
                             dev.shugyo.game.Sound.play(dev.shugyo.game.Sound.Fx.CHARGE, 0.7f)
                         }
-                    }, Modifier.weight(0.8f))
+                    }, Modifier.weight(0.8f), enabled = bag.smoke > 0)
                 }
                 BigButton(
                     "Check", {

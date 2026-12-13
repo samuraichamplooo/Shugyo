@@ -150,10 +150,8 @@ fun QuizScreen(deckId: String, objectiveId: String, missedOnly: Boolean) {
     }
     LaunchedEffect(round) { bout.intro() }
     fun next() {
-        if (bout.myHp == 0) {
-            bout.revive()
-            bout.say(Who.SYS, "${bout.me.first.name} ate an onigiri! 🍙 Back to full HP.")
-        } else if (bout.foeHp == 0) {
+        if (bout.myHp == 0) return
+        if (bout.foeHp == 0) {
             questions.getOrNull(index + 1)?.let { bout.newFoe(foeFor(it), 30) }
         }
         index++
@@ -165,6 +163,7 @@ fun QuizScreen(deckId: String, objectiveId: String, missedOnly: Boolean) {
     Screen("Question ${index + 1} of ${questions.size}", subtitle = "$right right · +$xp XP", buddy = true) {
         Bar((index + 1f) / questions.size, QuizColor, height = 4.dp, modifier = Modifier.padding(horizontal = 16.dp))
         BattleStage(bout, Modifier.padding(top = 6.dp))
+        ItemBar(bout)
         LazyColumn(
             Modifier.weight(1f),
             state = listState,
@@ -175,13 +174,32 @@ fun QuizScreen(deckId: String, objectiveId: String, missedOnly: Boolean) {
                     results[q.id] = ok
                     val term = deck.term(q.term)?.term.orEmpty()
                     if (ok) bout.hit((bout.foeHp - if (bout.specialReady) 20 else 10).coerceAtLeast(0), term = term, strong = q.level >= 3)
-                    else if (dev.shugyo.data.Bag.use("guard")) bout.block()
                     else bout.wrong(term)
                     if (ok) p.qRight[q.id] = (p.qRight[q.id] ?: 0) + 1 else p.qWrong[q.id] = (p.qWrong[q.id] ?: 0) + 1
                     Store.progressChanged(deck.id)
                     val gained = if (ok) 10 else 3
                     Stats.award(gained)
                     xp += gained
+                }
+            }
+            // Knocked out: no going on until your partner is revived (or the quiz starts over).
+            if (bout.myHp == 0) {
+                item(key = "ko$round") {
+                    Spacer(Modifier.height(10.dp))
+                    KnockedOut(bout, "Start the quiz over") { start(questions.map { it.shuffledChoices() }) }
+                }
+            } else if (st.checked && !q.isRight(st.picked)) {
+                val inQuiz = questions.map { it.id }.toSet()
+                val pool = deck.questions.filter { it.id !in inQuiz && it.objective == q.objective }.ifEmpty { deck.questions.filter { it.id !in inQuiz } }
+                if (pool.isNotEmpty()) {
+                    item(key = "bonus$round:${q.id}") {
+                        Spacer(Modifier.height(10.dp))
+                        BonusRound("$round:${q.id}", pool, 10) {
+                            bout.heal(10, "🎲 Bonus won! ${bout.me.first.name} gets 10 HP back.")
+                            Stats.award(5)
+                            xp += 5
+                        }
+                    }
                 }
             }
             val o = deck.objective(q.objective)
@@ -206,11 +224,12 @@ fun QuizScreen(deckId: String, objectiveId: String, missedOnly: Boolean) {
                 .padding(12.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            GhostButton("← Back", { index-- }, Modifier.weight(1f), enabled = index > 0)
+            val down = bout.myHp == 0
+            GhostButton("← Back", { index-- }, Modifier.weight(1f), enabled = index > 0 && !down)
             if (index < questions.size - 1) {
-                BigButton(if (st.checked) "Next →" else "Skip →", { next() }, Modifier.weight(2f))
+                BigButton(if (down) "Knocked out" else if (st.checked) "Next →" else "Skip →", { next() }, Modifier.weight(2f), enabled = !down)
             } else {
-                BigButton("Finish", { finished = true }, Modifier.weight(2f), color = Good, textColor = Ink)
+                BigButton("Finish", { finished = true }, Modifier.weight(2f), color = Good, textColor = Ink, enabled = !down)
             }
         }
     }

@@ -128,23 +128,32 @@ fun LessonPlayer(deckId: String, index: Int) {
             add(Page.Done)
         }
     }
-    val states = remember(o.id) { questions.associate { it.id to QState() } }
+    // Starting the spar over (after a knockout) gives it a fresh attempt: new questions states, a fresh bout.
+    var attempt by remember(o.id) { mutableIntStateOf(0) }
+    val states = remember(o.id, attempt) { questions.associate { it.id to QState() } }
     var page by remember(o.id) { mutableIntStateOf(0) }
-    var right by remember(o.id) { mutableIntStateOf(0) }
-    var answered by remember(o.id) { mutableIntStateOf(0) }
+    var right by remember(o.id, attempt) { mutableIntStateOf(0) }
+    var answered by remember(o.id, attempt) { mutableIntStateOf(0) }
     var explaining by remember(o.id) { mutableStateOf<Beat?>(null) }
     val current = pages[page.coerceIn(0, pages.size - 1)]
     val passed = questions.isEmpty() || right * 3 >= questions.size * 2
     // The checks are a sparring match: the Sensei's HP is the checks, yours the misses you can make and still pass.
-    val bout = remember(deck.id, o.id) {
+    val bout = remember(deck.id, o.id, attempt) {
         val need = (questions.size * 2 + 2) / 3
         Bout(
             if (Creatures.hasPartner()) Creatures.partner() else null, sensei, 2, deck.outcomeLabel(o).ifEmpty { "Sensei" },
             questions.size * 10, (questions.size - need + 1) * 10, FoeKind.SENSEI,
         )
     }
-    var sparring by remember(o.id) { mutableStateOf(false) }
-    LaunchedEffect(current is Page.Check) {
+    var sparring by remember(o.id, attempt) { mutableStateOf(false) }
+    // Spare questions on the same objective (or its section) for bonus rounds after a miss.
+    val bonusPool = remember(deck, o) {
+        val ids = questions.map { it.id }.toSet()
+        deck.questionsFor(o).filter { it.id !in ids }.ifEmpty {
+            deck.objectives.filter { it.section == o.section && it.id != o.id }.flatMap { deck.questionsFor(it) }.filter { it.id !in ids }
+        }
+    }
+    LaunchedEffect(current is Page.Check, attempt) {
         if (current is Page.Check && !sparring) {
             sparring = true
             bout.intro()
@@ -193,7 +202,12 @@ fun LessonPlayer(deckId: String, index: Int) {
             visible = current is Page.Check,
             enter = expandVertically() + fadeIn(),
             exit = shrinkVertically() + fadeOut(),
-        ) { BattleStage(bout, Modifier.padding(top = 6.dp)) }
+        ) {
+            Column {
+                BattleStage(bout, Modifier.padding(top = 6.dp))
+                ItemBar(bout)
+            }
+        }
         // Decode the lesson's pictures up front, so a page never jumps when its picture arrives.
         LaunchedEffect(o.id) {
             preloadImages(beats.mapNotNull { b -> deck.figure(b.figure)?.let { Store.figureFile(deck.id, it) } })
@@ -237,11 +251,23 @@ fun LessonPlayer(deckId: String, index: Int) {
                             answered++
                             if (ok) right++ else wrong++
                             val term = deck.term(q.term)?.term.orEmpty()
-                            if (ok) bout.hit((questions.size - right) * 10, "−10", term, strong = q.level >= 3)
+                            if (ok) bout.hit((bout.foeHp - 10).coerceAtLeast(0), "−10", term, strong = q.level >= 3)
                             else bout.miss((bout.myHp - 10).coerceAtLeast(0), "−10", term)
                             if (ok) p.qRight[q.id] = (p.qRight[q.id] ?: 0) + 1 else p.qWrong[q.id] = (p.qWrong[q.id] ?: 0) + 1
                             Store.progressChanged(deck.id)
                             Stats.award(if (ok) 10 else 3)
+                        }
+                        val st = states.getValue(q.id)
+                        if (bout.myHp == 0) {
+                            KnockedOut(bout, "Start the spar over") {
+                                attempt++
+                                page = pages.indexOfFirst { it is Page.Check }.coerceAtLeast(0)
+                            }
+                        } else if (st.checked && !q.isRight(st.picked) && bonusPool.isNotEmpty()) {
+                            BonusRound("$attempt:${q.id}", bonusPool, 10) {
+                                bout.heal(10, "🎲 Bonus won! ${bout.me.first.name} gets 10 HP back.")
+                                Stats.award(5)
+                            }
                         }
                     }
                     Page.Done -> DoneCard(o, sensei, passed, right, questions.size)
@@ -303,13 +329,14 @@ fun LessonPlayer(deckId: String, index: Int) {
                 )
                 else -> BigButton(
                     when {
+                        isCheck && bout.myHp == 0 -> "Knocked out"
                         isCheck && !checked -> "Answer to continue"
                         current == Page.Intro -> "Let's go →"
                         current == Page.Teach -> "On to the spar →"
                         else -> "Next →"
                     },
                     { page++ },
-                    Modifier.weight(3f), color = LearnColor, textColor = Ink, enabled = checked,
+                    Modifier.weight(3f), color = LearnColor, textColor = Ink, enabled = checked && !(isCheck && bout.myHp == 0),
                 )
             }
         }

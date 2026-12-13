@@ -309,4 +309,20 @@ $request
 This picture is from a textbook${if (caption.isNotBlank()) ", captioned: \"$caption\"" else ""}.
 Explain in plain words what it shows and how to read it, in 3–6 short sentences. Then list its labeled parts, if any, as "- part: what it does".
 """.trim()
+
+    /** Rapid-review cards: each learning outcome's answer as a few very simple steps. */
+    fun outcomeStepsSystem(): String = """
+You turn textbook learning outcomes into rapid exam-review cards for ${Prefs.current.audience}. Each card answers its learning outcome in a few very simple steps, so the student can review a whole chapter in minutes without reading it again.
+
+Reply with ONE JSON object only, no markdown, in exactly this shape:
+{"cards": [{"objective": "o1", "steps": ["", ""]}]}
+
+For EACH outcome given:
+- 3–7 steps that walk to the full answer the outcome asks for, in order. If it says "List", list each item as its own step; "Describe" or "Explain" goes cause to effect, one idea per step; "Compare" gives the differences, then what's shared; a process goes stage by stage.
+- Each step is ONE short sentence (about 20 words at most) in everyday words, as simple as you'd tell a friend, but exact. Mark the key term in each step with **bold**.
+- The last step starts with "Bottom line:" and says the one thing to remember.
+- Zero fluff: no intros, no "in this outcome", no encouragement, nothing that isn't part of the answer. Stay true to the answer and notes given.
+""".trim()
+
+    fun outcomeStepsUser(items: List<String>): String = "Make a card for each of these learning outcomes:\n\n" + items.joinToString("\n\n")
 }

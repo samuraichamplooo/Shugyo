@@ -17,6 +17,12 @@ object Bag {
         val smoke: Int = 1,
         val guard: Int = 1,
         val tea: Int = 0,
+        /** Revival Herbs: the only way to get a knocked-out partner back up without starting over. */
+        val herb: Int = 1,
+        val potion: Int = 2,
+        val antidote: Int = 1,
+        /** Power Scrolls: fill the special meter. */
+        val power: Int = 1,
         /** Right answers left on the Focus Tea you drank (double XP while > 0). */
         val teaLeft: Int = 0,
         val themes: Set<String> = setOf("dojo", "mix"),
@@ -56,8 +62,12 @@ object Bag {
     class Item(val id: String, val emoji: String, val name: String, val price: Int, val what: String)
 
     val items = listOf(
+        Item("herb", "🌿", "Revival Herb", 60, "Brings a knocked-out partner back with half its HP. Without one, a knockout means starting the fight over."),
+        Item("potion", "🧪", "Potion", 25, "Restores HP in the middle of a fight."),
+        Item("antidote", "💊", "Antidote", 20, "Cures poison, burns, paralysis, sleep and daze."),
+        Item("power", "⚡", "Power Scroll", 35, "Fills the special meter: your next right answer is the special move."),
+        Item("guard", "🛡️", "Guard Charm", 25, "Raise it before you answer: blocks the next counterattack."),
         Item("smoke", "💨", "Smoke Bomb", 20, "Clears away two wrong choices on a question (not in exams)."),
-        Item("guard", "🛡️", "Guard Charm", 25, "Blocks the next counterattack in a quiz or the Battle Dojo."),
         Item("tea", "🍵", "Focus Tea", 40, "Double XP for your next 10 right answers."),
     )
 
@@ -89,6 +99,10 @@ object Bag {
             smoke = p.getInt("smoke", 1),
             guard = p.getInt("guard", 1),
             tea = p.getInt("tea", 0),
+            herb = p.getInt("herb", 1),
+            potion = p.getInt("potion", 2),
+            antidote = p.getInt("antidote", 1),
+            power = p.getInt("power", 1),
             teaLeft = p.getInt("teaLeft", 0),
             themes = (p.getStringSet("themes", null)?.toSet() ?: emptySet()) + "dojo" + "mix",
             theme = (p.getString("theme", "mix") ?: "mix").let { if (it == "dojo" && !p.getBoolean("mix1", false)) "mix" else it },
@@ -118,6 +132,10 @@ object Bag {
             ?.putInt("smoke", s.smoke)
             ?.putInt("guard", s.guard)
             ?.putInt("tea", s.tea)
+            ?.putInt("herb", s.herb)
+            ?.putInt("potion", s.potion)
+            ?.putInt("antidote", s.antidote)
+            ?.putInt("power", s.power)
             ?.putInt("teaLeft", s.teaLeft)
             ?.putStringSet("themes", s.themes)
             ?.putString("theme", s.theme)
@@ -182,18 +200,29 @@ object Bag {
         "smoke" -> current.smoke
         "guard" -> current.guard
         "tea" -> current.tea
+        "herb" -> current.herb
+        "potion" -> current.potion
+        "antidote" -> current.antidote
+        "power" -> current.power
         else -> 0
+    }
+
+    /** Adds [n] of an item (a reward). */
+    fun give(item: String, n: Int = 1) = update { it.add(item, n) }
+
+    private fun State.add(item: String, n: Int): State = when (item) {
+        "smoke" -> copy(smoke = (smoke + n).coerceAtLeast(0))
+        "guard" -> copy(guard = (guard + n).coerceAtLeast(0))
+        "herb" -> copy(herb = (herb + n).coerceAtLeast(0))
+        "potion" -> copy(potion = (potion + n).coerceAtLeast(0))
+        "antidote" -> copy(antidote = (antidote + n).coerceAtLeast(0))
+        "power" -> copy(power = (power + n).coerceAtLeast(0))
+        else -> copy(tea = (tea + n).coerceAtLeast(0))
     }
 
     fun buy(item: Item): Boolean {
         if (current.coins < item.price) return false
-        update {
-            when (item.id) {
-                "smoke" -> it.copy(coins = it.coins - item.price, smoke = it.smoke + 1)
-                "guard" -> it.copy(coins = it.coins - item.price, guard = it.guard + 1)
-                else -> it.copy(coins = it.coins - item.price, tea = it.tea + 1)
-            }
-        }
+        update { it.copy(coins = it.coins - item.price).add(item.id, 1) }
         return true
     }
 
@@ -201,11 +230,7 @@ object Bag {
     fun use(item: String): Boolean {
         if (count(item) <= 0) return false
         update {
-            when (item) {
-                "smoke" -> it.copy(smoke = it.smoke - 1)
-                "guard" -> it.copy(guard = it.guard - 1)
-                else -> it.copy(tea = it.tea - 1, teaLeft = it.teaLeft + 10)
-            }
+            if (item == "tea") it.copy(tea = it.tea - 1, teaLeft = it.teaLeft + 10) else it.add(item, -1)
         }
         return true
     }

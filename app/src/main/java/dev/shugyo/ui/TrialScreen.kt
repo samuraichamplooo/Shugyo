@@ -113,6 +113,12 @@ fun TrialScreen(deckId: String, section: String) {
         Bout(partner, keeper, 2, "Gatekeeper · $number", unique * 10, (unique - need + 1) * 10, FoeKind.GATEKEEPER)
     }
     LaunchedEffect(runId) { if (runId > 0) bout.intro() }
+    // The last item you missed (for its bonus question), and spare questions from this section for bonus rounds.
+    var missedAt by remember(section, runId) { mutableIntStateOf(-1) }
+    val bonusPool = remember(section, runId) {
+        val inRun = queue.mapNotNull { (it as? TrialItem.Ask)?.q?.id }.toSet()
+        deck.objectives.filter { it.section == section }.flatMap { deck.questionsFor(it) }.filter { it.id !in inRun }
+    }
 
     val settings = Prefs.settings.collectAsState().value
     val style = settings.trialStyle
@@ -157,9 +163,10 @@ fun TrialScreen(deckId: String, section: String) {
         if (ok) {
             mastered[item.key] = true
             hits++
-            bout.hit((unique - mastered.size) * 10, "−10", term, strong = swift)
+            bout.hit((bout.foeHp - 10).coerceAtLeast(0), "−10", term, strong = swift)
         } else {
             bout.miss((bout.myHp - 10).coerceAtLeast(0), "−10", term)
+            missedAt = at
             hurt++
             // It comes back at the end: a question with its choices reshuffled, a key term in a harder format.
             queue.add(
@@ -184,7 +191,12 @@ fun TrialScreen(deckId: String, section: String) {
 
     Screen("Section Trial · $number", subtitle = section.substringAfter(' ')) {
         // The duel: the battle stage while the trial runs.
-        if (started && !done) BattleStage(bout) else Row(
+        if (started && !done) {
+            Column {
+                BattleStage(bout)
+                ItemBar(bout)
+            }
+        } else Row(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 6.dp),
@@ -236,10 +248,19 @@ fun TrialScreen(deckId: String, section: String) {
                             Pill(if (item is TrialItem.Recall) "Part 1 · Key terms" else "Part 2 · Concept check", if (item is TrialItem.Recall) CardsColor else QuizColor)
                             if (retry) Pill("Again: you missed this one", Gold)
                         }
+                        // Knocked out: no moving on until your partner is revived (or the trial starts over).
+                        val onNext = { if (bout.myHp > 0) at++ }
                         when (item) {
-                            is TrialItem.Recall -> RecallCard(item.r, deck.terms, style, secondsFor(item), onAnswer = { ok -> answered(item, ok) }) { at++ }
-                            is TrialItem.Ask -> AskCard(item.q, secondsFor(item), onAnswer = { ok -> answered(item, ok) }) { at++ }
+                            is TrialItem.Recall -> RecallCard(item.r, deck.terms, style, secondsFor(item), onAnswer = { ok -> answered(item, ok) }, onNext = onNext)
+                            is TrialItem.Ask -> AskCard(item.q, secondsFor(item), onAnswer = { ok -> answered(item, ok) }, onNext = onNext)
                             null -> {}
+                        }
+                        if (bout.myHp == 0) {
+                            KnockedOut(bout, "Start the trial over") { start() }
+                        } else if (missedAt == i && item != null && bonusPool.isNotEmpty()) {
+                            BonusRound("$runId:$i", bonusPool, 10) {
+                                bout.heal(10, "🎲 Bonus won! ${bout.me.first.name} gets 10 HP back.")
+                            }
                         }
                     }
                 }

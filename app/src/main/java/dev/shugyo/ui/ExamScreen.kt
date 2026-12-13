@@ -89,7 +89,7 @@ private fun clock(seconds: Int): String {
 }
 
 @Composable
-private fun Chip(text: String, on: Boolean, onClick: () -> Unit) {
+internal fun Chip(text: String, on: Boolean, onClick: () -> Unit) {
     Box(
         Modifier
             .clip(RoundedCornerShape(50))
@@ -601,7 +601,13 @@ private fun BattleExam(s: ExamSession, left: Int, onHandIn: () -> Unit) {
         if (swift) Fx.pop("⚡ Swift strike!", Gold, center = true)
         Fx.answer(ok, spark = false)
         val term = Store.deck(s.items[i].deckId)?.term(q.term)?.term.orEmpty()
-        if (ok) bout.hit(s.bossHp, "−10", term, strong = q.level >= 3 || swift) else bout.miss(s.partnerHp, if (timedOut) "⏰ −10" else "−10", term)
+        if (ok) {
+            // Dazed: the hit misses, so the Shihan keeps its HP this round.
+            if (!bout.hit(s.bossHp, "−10", term, strong = q.level >= 3 || swift)) s.whiffs++
+        } else if (!bout.miss(s.partnerHp, if (timedOut) "⏰ −10" else "−10", term)) {
+            // A Guard Charm blocked the counter: no HP lost.
+            s.hpBack += 10
+        }
     }
 
     Screen(
@@ -614,6 +620,7 @@ private fun BattleExam(s: ExamSession, left: Int, onHandIn: () -> Unit) {
         },
     ) {
         BattleStage(bout)
+        ItemBar(bout, onHealed = { s.hpBack += it })
         if (seconds > 0) {
             androidx.compose.foundation.layout.Box(Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) {
                 PressureBar(i, seconds, locked, enraged) {
@@ -644,7 +651,29 @@ private fun BattleExam(s: ExamSession, left: Int, onHandIn: () -> Unit) {
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 8.dp),
-            ) { BattleQuestion(s, k) }
+            ) {
+                BattleQuestion(s, k)
+                Spacer(Modifier.height(10.dp))
+                if (k == s.at && s.locked[k] == true && s.partnerHp == 0) {
+                    KnockedOut(bout, "Start the exam over", onRevived = { to -> s.hpBack += to - s.partnerHp }) {
+                        Exam.current = ExamSession(
+                            s.deckIds, s.title, s.items.map { it.copy(q = it.q.shuffledChoices()) }, s.written, s.seconds,
+                            battle = true, partial = s.partial,
+                        )
+                    }
+                } else if (s.locked[k] == true && !s.isRight(k)) {
+                    val item = s.items[k]
+                    val pool = remember(s, k) {
+                        val onExam = s.items.map { it.q.id }.toSet()
+                        Store.deck(item.deckId)?.let { d -> d.objective(item.q.objective)?.let { d.questionsFor(it) } }.orEmpty().filter { it.id !in onExam }
+                    }
+                    if (pool.isNotEmpty()) {
+                        BonusRound("exam:${s.startedAt}:$k", pool, 10) {
+                            s.hpBack += bout.heal(10, "🎲 Bonus won! ${bout.me.first.name} gets 10 HP back.")
+                        }
+                    }
+                }
+            }
         }
         Row(
             Modifier
@@ -657,6 +686,7 @@ private fun BattleExam(s: ExamSession, left: Int, onHandIn: () -> Unit) {
             GhostButton("Hand in", onHandIn, Modifier.weight(1f))
             when {
                 !locked -> BigButton("⚔️ Attack", { attack() }, Modifier.weight(2.2f), color = BattleColor, textColor = Ink, enabled = picked.isNotEmpty())
+                s.partnerHp == 0 -> BigButton("Knocked out", {}, Modifier.weight(2.2f), color = Bad, textColor = Ink, enabled = false)
                 !last -> BigButton("Next →", { s.at++ }, Modifier.weight(2.2f), color = ExamColor, textColor = Ink)
                 s.written.isNotEmpty() -> BigButton("✍️ Written part →", { s.at++ }, Modifier.weight(2.2f), color = LearnColor, textColor = Ink)
                 else -> BigButton("🏁 End the battle", {

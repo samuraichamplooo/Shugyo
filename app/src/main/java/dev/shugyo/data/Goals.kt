@@ -146,8 +146,14 @@ object Goals {
         update { it.copy(right = it.right + 1, bestStreak = maxOf(it.bestStreak, streak)) }
         val r = current
         when {
-            streak == 10 -> Bag.earn(25, "🔥 10 in a row!")
-            streak == 15 -> Bag.earn(50, "🔥🔥 15 in a row!")
+            streak == 10 -> {
+                Bag.give("potion")
+                Bag.earn(25, "🔥 10 in a row! +🧪 Potion")
+            }
+            streak == 15 -> {
+                Bag.give("herb")
+                Bag.earn(50, "🔥🔥 15 in a row! +🌿 Revival Herb")
+            }
             streak == 20 -> Bag.earn(80, "💥 20 in a row!")
             streak > 20 && streak % 5 == 0 -> Bag.earn(100, "💥 $streak in a row!")
         }

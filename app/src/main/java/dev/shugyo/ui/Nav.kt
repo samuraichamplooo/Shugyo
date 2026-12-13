@@ -28,6 +28,8 @@ sealed interface Route {
     data class Episode(val deckId: String, val episodeId: String) : Route
     /** The exam hall: pick sets, length and pace. */
     data class ExamSetup(val deckId: String) : Route
+    /** Every learning outcome answered step by step, across sets ("" = pick the sets). */
+    data class Outcomes(val deckId: String = "") : Route
     /** Taking the exam in progress ([dev.shugyo.data.Exam.current]). */
     data object Exam : Route
     data object ExamResults : Route

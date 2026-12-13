@@ -231,6 +231,7 @@ private fun Battle(
 
     Screen("Battle Dojo", subtitle = "Turn ${index + 1} of ${questions.size} · $befriended befriended · +$xp XP") {
         BattleStage(bout)
+        ItemBar(bout, onHealed = { hp = (hp + it).coerceAtMost(maxHp) })
         LazyColumn(
             Modifier.weight(1f),
             state = listState,
@@ -251,8 +252,10 @@ private fun Battle(
                         if (combo >= 3) dmg = (dmg * 1.5f).toInt()
                         if (bout.specialReady) dmg *= 2
                         if (st.hint) dmg = (dmg * 0.6f).toInt()
+                        val before = enemyHp
                         enemyHp = (enemyHp - dmg).coerceAtLeast(0)
-                        bout.hit(enemyHp, "−$dmg", deck.term(q.term)?.term.orEmpty(), strong = q.level >= 3)
+                        // Dazed: the attack misses, so the creature keeps its HP.
+                        if (!bout.hit(enemyHp, "−$dmg", deck.term(q.term)?.term.orEmpty(), strong = q.level >= 3)) enemyHp = before
                         partnerAttack++
                         enemyHit++
                         popup = "−$dmg"
@@ -275,7 +278,7 @@ private fun Battle(
                         xp += gained
                     } else {
                         combo = 0
-                        if (dev.shugyo.data.Bag.use("guard")) bout.block() else {
+                        if (bout.guarded) bout.block() else {
                             hp = (hp - 25).coerceAtLeast(0)
                             bout.miss(hp, "−25", deck.term(q.term)?.term.orEmpty())
                         }
@@ -286,12 +289,26 @@ private fun Battle(
                         log = "${enemy.name} struck back! Check the explanation, then try the next one."
                         if (hp == 0) {
                             partnerDown = true
-                            log = "${partner.name} is worn out!"
+                            log = "${partner.name} is knocked out!"
                         }
                         Stats.award(3)
                         xp += 3
                     }
                     Store.progressChanged(deckId)
+                }
+            }
+            // Knocked out: revive with a Revival Herb, or start the battle over.
+            if (partnerDown) {
+                item(key = "ko$round") {
+                    KnockedOut(
+                        bout, "Start the battle over",
+                        Modifier.padding(top = 10.dp),
+                        onRevived = { to ->
+                            hp = to
+                            partnerDown = false
+                            if (index < questions.size - 1) index++ else finished = true
+                        },
+                    ) { onAgain(questions.map { it.shuffledChoices() }) }
                 }
             }
         }
@@ -306,13 +323,7 @@ private fun Battle(
             GhostButton("Run 🏃", { finished = true }, Modifier.weight(1f))
             when {
                 !st.checked -> BigButton("Answer to attack", {}, Modifier.weight(2f), color = BattleColor, textColor = Ink, enabled = false)
-                partnerDown -> BigButton("🍙 Share an onigiri", {
-                    hp = maxHp
-                    partnerDown = false
-                    bout.revive(maxHp)
-                    bout.say(Who.SYS, "${partner.name} ate an onigiri! Back to it. 🍙")
-                    if (index < questions.size - 1) index++ else finished = true
-                }, Modifier.weight(2f), color = Gold, textColor = Ink)
+                partnerDown -> BigButton("Knocked out", {}, Modifier.weight(2f), color = Bad, textColor = Ink, enabled = false)
                 index >= questions.size - 1 -> BigButton("Finish battle", { finished = true }, Modifier.weight(2f), color = Good, textColor = Ink)
                 else -> BigButton(if (enemyDown) "Next creature →" else "Next turn →", {
                     if (enemyDown) {

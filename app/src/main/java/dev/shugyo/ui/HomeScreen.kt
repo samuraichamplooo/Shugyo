@@ -131,6 +131,15 @@ fun HomeScreen(loaded: Boolean) {
                 }
             }
 
+            if (decks.isNotEmpty()) {
+                item(key = "outcomes") {
+                    InkCard(onClick = { Nav.go(Route.Outcomes()) }, border = LearnColor.copy(alpha = 0.4f)) {
+                        Text("📋 Rapid review: outcome cards", color = Paper, fontWeight = FontWeight.Bold)
+                        Text("Every learning outcome answered step by step, across chapters. No dojo needed.", color = Soft, fontSize = 14.sp)
+                    }
+                }
+            }
+
             val groups = decks.groupBy { it.subject.ifBlank { "Other" } }
             groups.forEach { (subject, list) ->
                 item(key = "h:$subject") { SectionLabel(subject) }

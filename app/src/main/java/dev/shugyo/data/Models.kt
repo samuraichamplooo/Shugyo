@@ -29,6 +29,8 @@ data class Objective(
     val section: String = "",
     /** The answer the learning outcome asks for (the four stages listed, the MHC in two sentences…). */
     val answer: String = "",
+    /** That answer as a few very simple steps, for rapid review (made once per set). */
+    val steps: List<String> = emptyList(),
 )
 
 /** A flashcard for a fact from the reading (a question on the front, the answer on the back). */
@@ -167,6 +169,7 @@ data class Deck(
         .put("objectives", JSONArray(objectives.map {
             JSONObject().put("id", it.id).put("text", it.text).put("simple", it.simple)
                 .put("explain", it.explain).put("terms", strings(it.terms)).put("recap", it.recap).put("section", it.section).put("answer", it.answer)
+                .put("steps", strings(it.steps))
                 .put("lesson", JSONArray(it.lesson.map { b ->
                     JSONObject().put("title", b.title).put("text", b.text).put("terms", strings(b.terms)).put("figure", b.figure).put("table", b.table)
                 }))
@@ -213,6 +216,7 @@ data class Deck(
                     it.str("recap"),
                     it.str("section"),
                     it.str("answer"),
+                    it.strList("steps"),
                 )
             },
             terms = objects(o.optJSONArray("terms")).map {

@@ -141,6 +141,10 @@ internal sealed interface Act {
     data class Revive(val me: Int, val foe: Int, val sp: Int) : Act
     data class Block(val me: Int, val foe: Int, val sp: Int) : Act
     data class Line(val who: Who, val text: String) : Act
+    /** Dazed: a right answer, but the attack misses (no damage this round). */
+    data class Whiff(val foe: Int, val sp: Int, val me: Int, val text: String) : Act
+    /** A Potion, a bonus question won, or an Antidote ([cure]). */
+    data class Heal(val me: Int, val amount: Int, val cure: Boolean, val text: String) : Act
 }
 
 /**
@@ -199,6 +203,8 @@ class Bout(
         private set
     /** The special meter is full: the next right answer is the special move. */
     val specialReady get() = sp >= SP_MAX
+    /** A Guard Charm is up: the next counterattack is blocked. */
+    var guarded by mutableStateOf(false)
     internal val acts = Channel<Act>(Channel.UNLIMITED)
 
     fun intro() {
@@ -207,8 +213,18 @@ class Bout(
 
     private fun chipDamage() = (myMax / 20).coerceIn(3, 8)
 
-    /** A right answer: the foe drops to [to] HP. [strong] (a harder question) lands as super effective. */
-    fun hit(to: Int, label: String = "", term: String = "", strong: Boolean = false) {
+    /**
+     * A right answer: the foe drops to [to] HP. [strong] (a harder question) lands as super effective.
+     * Dazed, though, your partner swings wide: no damage this round (false), and the daze wears off.
+     */
+    fun hit(to: Int, label: String = "", term: String = "", strong: Boolean = false): Boolean {
+        if (meStatus == Status.DAZE) {
+            meStatus = Status.NONE
+            streak++
+            misses = 0
+            acts.trySend(Act.Whiff(foeHp, sp, myHp, "💫 ${me.first.name} was dazed and swung wide: no damage this round. Clear-headed again!"))
+            return false
+        }
         val from = foeHp
         streak++
         misses = 0
@@ -222,7 +238,7 @@ class Bout(
         // Paralysis or sleep: the meter can't fill. A foe with a status is open: it fills twice.
         val spBlocked = !special && (meStatus == Status.PARALYZE || meStatus == Status.SLEEP)
         val open = !special && !spBlocked && foeStatus != Status.NONE
-        val confused = !special && meStatus == Status.DAZE && Random.nextInt(100) < 40
+        val confused = false
         sp = when {
             special -> 0
             spBlocked -> sp
@@ -300,10 +316,12 @@ class Bout(
                 dev.shugyo.data.Bag.earn(5)
             }
         }
+        return true
     }
 
     /** A wrong answer, but a Guard Charm takes the hit. */
     fun block() {
+        guarded = false
         streak = 0
         acts.trySend(Act.Block(myHp, foeHp, sp))
     }
@@ -311,19 +329,23 @@ class Bout(
     /** The bout decides your partner's HP (quizzes, flashcards): see [wrong]. */
     private var ownsHp = false
 
-    /** A wrong answer where the screen decides your partner's HP: it drops to [to]. */
-    fun miss(to: Int, label: String = "", term: String = "") = foeTurn(to, label, term, 10)
+    /** A wrong answer where the screen decides your partner's HP: it drops to [to] (false: a Guard Charm blocked it). */
+    fun miss(to: Int, label: String = "", term: String = ""): Boolean = foeTurn(to, label, term, 10)
 
     /**
      * A wrong answer where the bout decides the damage: [base] HP, more for misses in a row (×1.5, ×2, ×2.5),
      * double while asleep, plus poison; none if the foe is too paralyzed or sleepy to attack.
      */
-    fun wrong(term: String = "", base: Int = 10) {
+    fun wrong(term: String = "", base: Int = 10): Boolean {
         ownsHp = true
-        foeTurn(null, "", term, base)
+        return foeTurn(null, "", term, base)
     }
 
-    private fun foeTurn(given: Int?, label: String, term: String, base: Int) {
+    private fun foeTurn(given: Int?, label: String, term: String, base: Int): Boolean {
+        if (guarded) {
+            block()
+            return false
+        }
         streak = 0
         misses++
         val from = myHp
@@ -394,6 +416,24 @@ class Bout(
                 turn, inflict, meStBefore, meStatus, foeStBefore, foeStatus, misses, heavy, sleepHit, dazedHit, weakened, drained, spFrom,
             ),
         )
+        return true
+    }
+
+    /** Heals your partner by up to [amount] HP; returns how much it really healed. */
+    fun heal(amount: Int, text: String): Int {
+        if (myHp == 0) return 0
+        val before = myHp
+        myHp = (myHp + amount).coerceAtMost(myMax)
+        val got = myHp - before
+        acts.trySend(Act.Heal(myHp, got, false, text))
+        return got
+    }
+
+    /** An Antidote: your partner's status is gone. */
+    fun cure(text: String) {
+        meStatus = Status.NONE
+        meTurns = 0
+        acts.trySend(Act.Heal(myHp, 0, true, text))
     }
 
     /** The next opponent steps in ([line]: what the text box says, instead of the usual entrance). */
@@ -729,6 +769,8 @@ fun BattleStage(bout: Bout, modifier: Modifier = Modifier, height: Dp = battleHe
                         s.nextFoe = act.foeSt
                     }
                     is Act.Revive -> s.nextMe = Status.NONE
+                    is Act.Whiff -> s.nextMe = Status.NONE
+                    is Act.Heal -> if (act.cure) s.nextMe = Status.NONE
                     is Act.NewFoe -> s.nextFoe = Status.NONE
                     else -> {}
                 }
@@ -1604,6 +1646,37 @@ private suspend fun StageState.play(act: Act, b: Bout, g: Geo, lively: Boolean):
         }
 
         is Act.Line -> say(act.who, act.text)
+
+        is Act.Whiff -> {
+            shownFoe = act.foe
+            shownSp = act.sp
+            shownMe = act.me
+            emote(true, "💫")
+            say(Who.SYS, "$meName is dazed…")
+            meWind++
+            wait(380)
+            Sound.play(Sound.Fx.WHOOSH, 0.7f, 0.8f)
+            meAtk++
+            wait(320)
+            Sound.play(Sound.Fx.DIZZY)
+            float("MISS", Color(0xFFB8B0C8), Offset(g.foe.x, g.foe.y - g.foeBox * 0.4f), big = true, comic = true)
+            meStatus = Status.NONE
+            foeCheer++
+            say(Who.SYS, act.text)
+            wait(900)
+            say(Who.FOE, listOf("Ha! Missed me!", "Seeing double?", "Swing and a miss!", "Shake it off… if you can.").random())
+        }
+
+        is Act.Heal -> {
+            shownMe = act.me
+            if (act.cure) meStatus = Status.NONE
+            meCheer++
+            Sound.play(if (act.cure) Sound.Fx.CURE else Sound.Fx.COIN)
+            emote(true, if (act.cure) "✨" else "💚")
+            shots.add(Shot(K.GLOW, g.me, g.me, if (act.cure) Color(0xFF9EE8FF) else Good, now(), 700, 1))
+            if (act.amount > 0) float("+${act.amount}", Good, Offset(g.me.x, g.me.y - g.meBox * 0.4f), big = true, comic = true)
+            say(Who.SYS, act.text)
+        }
     }
     Unit
 }
