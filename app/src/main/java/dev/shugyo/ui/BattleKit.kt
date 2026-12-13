@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.shugyo.data.Bag
 import dev.shugyo.data.Question
+import dev.shugyo.data.shuffledChoices
 import dev.shugyo.game.Sound
 
 // ================================================================ battle items, knockouts, bonus questions

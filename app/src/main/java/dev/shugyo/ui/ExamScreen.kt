@@ -67,6 +67,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.shugyo.data.shuffledChoices
 import dev.shugyo.data.Deck
 import dev.shugyo.data.Exam
 import dev.shugyo.data.ExamSession
