@@ -17,8 +17,10 @@ object Cram {
     class TermCard(override val id: String, override val deck: Deck, override val section: String, val term: Term) : Card
     class MixCard(override val id: String, override val deck: Deck, override val section: String, val a: Term, val b: Term) : Card
     class OutcomeCard(override val id: String, override val deck: Deck, override val section: String, val o: Objective) : Card
+    /** A practice question on the section, answered right there. */
+    class QCard(override val id: String, override val deck: Deck, override val section: String, val q: Question) : Card
 
-    fun build(decks: List<Deck>, terms: Boolean, mixes: Boolean, outcomes: Boolean, shuffle: Boolean, seed: Int): List<Card> {
+    fun build(decks: List<Deck>, terms: Boolean, mixes: Boolean, outcomes: Boolean, shuffle: Boolean, seed: Int, questions: Boolean = true): List<Card> {
         val out = ArrayList<Card>()
         for (d in decks) {
             val pairs = if (mixes) pairs(d) else emptyList()
@@ -36,6 +38,13 @@ object Cram {
                     }
                 }
                 if (outcomes) objs.forEach { part.add(OutcomeCard("o:${d.id}:${it.id}", d, section, it)) }
+                // Two practice questions per outcome: understanding and a scenario first (the key terms
+                // already cover plain recall).
+                if (questions) objs.forEach { o ->
+                    val qs = d.questionsFor(o).sortedByDescending { it.level }
+                    val picked = (listOfNotNull(qs.firstOrNull { it.level == 3 }, qs.firstOrNull { it.level == 2 }) + qs).distinct().take(2)
+                    picked.forEach { q -> part.add(QCard("q:${d.id}:${q.id}", d, section, q.shuffledChoices(Random((q.id + seed).hashCode())))) }
+                }
                 out.addAll(part)
             }
         }

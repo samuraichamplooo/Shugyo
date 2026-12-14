@@ -67,16 +67,21 @@ fun CramScreen(deckId: String) {
     var terms by remember { mutableStateOf(true) }
     var mixes by remember { mutableStateOf(true) }
     var outcomes by remember { mutableStateOf(true) }
+    var questions by remember { mutableStateOf(true) }
+    fun others(n: Int) = listOf(terms, mixes, outcomes, questions).count { it } - n
     var shuffle by remember { mutableStateOf(false) }
     var round by remember { mutableIntStateOf(0) }
     var onlyMissed by remember { mutableStateOf<Set<String>?>(null) }
     val sets = decks.filter { it.id in chosen }.sortedBy { it.created }
-    val all = remember(sets, terms, mixes, outcomes, shuffle, round) {
-        Cram.build(sets, terms, mixes, outcomes, shuffle, round).let { list -> onlyMissed?.let { m -> list.filter { it.id in m } } ?: list }
+    val all = remember(sets, terms, mixes, outcomes, questions, shuffle, round) {
+        Cram.build(sets, terms, mixes, outcomes, shuffle, round, questions).let { list -> onlyMissed?.let { m -> list.filter { it.id in m } } ?: list }
     }
     val pile = remember(all) { mutableStateListOf<Cram.Card>().apply { addAll(all) } }
     val missed = remember(all) { mutableStateListOf<String>() }
     var flipped by remember(all) { mutableStateOf(false) }
+    // Each time a question comes round again it starts fresh.
+    var seen by remember(all) { mutableIntStateOf(0) }
+    val qstate = remember(all, seen) { QState() }
     var done by remember(all) { mutableIntStateOf(0) }
 
     Screen("Cram", subtitle = "Fast recall across chapters") {
@@ -92,9 +97,11 @@ fun CramScreen(deckId: String) {
                 }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Chip("🃏 Terms", terms) { if (!terms || mixes || outcomes) { onlyMissed = null; terms = !terms } }
-                Chip("⚖️ Mix-ups", mixes) { if (!mixes || terms || outcomes) { onlyMissed = null; mixes = !mixes } }
-                Chip("🎯 Outcomes", outcomes) { if (!outcomes || terms || mixes) { onlyMissed = null; outcomes = !outcomes } }
+                // At least one kind stays on.
+                Chip("🃏 Terms", terms) { if (!terms || others(1) > 0) { onlyMissed = null; terms = !terms } }
+                Chip("⚖️ Mix-ups", mixes) { if (!mixes || others(1) > 0) { onlyMissed = null; mixes = !mixes } }
+                Chip("🎯 Outcomes", outcomes) { if (!outcomes || others(1) > 0) { onlyMissed = null; outcomes = !outcomes } }
+                Chip("❓ Questions", questions) { if (!questions || others(1) > 0) { onlyMissed = null; questions = !questions } }
                 Chip("🔀 Shuffle", shuffle) { shuffle = !shuffle }
             }
             // How far through the pile.
@@ -133,7 +140,13 @@ fun CramScreen(deckId: String) {
                 }, Modifier.fillMaxWidth(), color = LearnColor)
                 return@Column
             }
-            CramCardView(card, flipped) { flipped = !flipped }
+            if (card is Cram.QCard) {
+                val where = listOf(card.deck.title.substringBefore(':'), card.section.substringBefore(' ')).filter { it.isNotBlank() }.joinToString(" · ")
+                Text("❓ $where", style = Label)
+                QuestionCard(card.q, qstate) { ok -> Stats.award(if (ok) 3 else 1) }
+            } else {
+                CramCardView(card, flipped) { flipped = !flipped }
+            }
         }
 
         // Grade it.
@@ -146,7 +159,20 @@ fun CramScreen(deckId: String) {
                     .padding(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (!flipped) {
+                if (card is Cram.QCard) {
+                    val right = card.q.isRight(qstate.picked)
+                    BigButton(
+                        if (!qstate.checked) "Answer it above" else if (right) "✓ Next" else "😕 Next (it'll come back)", {
+                            pile.removeAt(0)
+                            if (right) done++ else {
+                                if (card.id !in missed) missed.add(card.id)
+                                pile.add(minOf(4, pile.size), card)
+                            }
+                            seen++
+                        }, Modifier.weight(1f), color = if (!qstate.checked) CardHigh else if (right) Good else Seal,
+                        textColor = if (right) Ink else Paper, enabled = qstate.checked,
+                    )
+                } else if (!flipped) {
                     BigButton("Show answer", { flipped = true }, Modifier.weight(1f), color = LearnColor, textColor = Ink)
                 } else {
                     BigButton("😕 Again", {
@@ -154,12 +180,14 @@ fun CramScreen(deckId: String) {
                         pile.removeAt(0)
                         pile.add(minOf(4, pile.size), card)
                         flipped = false
+                        seen++
                     }, Modifier.weight(1f), color = Seal, textColor = Paper)
                     BigButton("✓ Got it", {
                         pile.removeAt(0)
                         done++
                         Stats.award(2)
                         flipped = false
+                        seen++
                     }, Modifier.weight(1f), color = Good, textColor = Ink)
                 }
             }
@@ -176,6 +204,7 @@ private fun CramCardView(card: Cram.Card, flipped: Boolean, onFlip: () -> Unit) 
         is Cram.TermCard -> termColor(card.term.term)
         is Cram.MixCard -> Gold
         is Cram.OutcomeCard -> LearnColor
+        is Cram.QCard -> QuizColor
     }
     val shape = RoundedCornerShape(20.dp)
     Box(
@@ -236,6 +265,7 @@ private fun CramCardView(card: Cram.Card, flipped: Boolean, onFlip: () -> Unit) 
                     }
                     if (steps.isEmpty()) Text("(No answer saved for this one yet.)", color = Faint)
                 }
+                is Cram.QCard -> Text(card.q.prompt, color = Paper)
             }
             if (!back) {
                 Spacer(Modifier.height(4.dp))
