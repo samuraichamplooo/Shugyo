@@ -30,6 +30,10 @@ sealed interface Route {
     data class ExamSetup(val deckId: String) : Route
     /** Every learning outcome answered step by step, across sets ("" = pick the sets). */
     data class Outcomes(val deckId: String = "") : Route
+    /** Speed Read: the scanned book, section by section, made fast ("" = the newest set with pages). */
+    data class Reader(val deckId: String = "") : Route
+    /** Cram: fast recall cards across chapters ("" = the latest subject's sets). */
+    data class Cram(val deckId: String = "") : Route
     /** Taking the exam in progress ([dev.shugyo.data.Exam.current]). */
     data object Exam : Route
     data object ExamResults : Route

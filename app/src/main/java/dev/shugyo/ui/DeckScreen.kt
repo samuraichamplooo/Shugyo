@@ -251,6 +251,18 @@ fun DeckScreen(deckId: String) {
                     ) { Nav.go(Route.Outcomes(deck.id)) }
                 }
             }
+            item {
+                Row(Modifier.enter(6), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ModeTile(
+                        "📖", "Speed Read", "The scanned book, section by section, facts lit up", NotesColor,
+                        badge = if (dev.shugyo.data.SpeedRead.has(deck.id)) "book pages" else "no pages", modifier = Modifier.weight(1f),
+                    ) { Nav.go(Route.Reader(deck.id)) }
+                    ModeTile(
+                        "🔥", "Cram", "Terms, mix-ups & outcomes until they stick", Seal,
+                        badge = "${deck.terms.size} terms", modifier = Modifier.weight(1f),
+                    ) { Nav.go(Route.Cram(deck.id)) }
+                }
+            }
             if (deck.source.startsWith("http")) {
                 item {
                     Text(

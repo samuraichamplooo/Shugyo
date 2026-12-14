@@ -160,6 +160,11 @@ object BookMeaning {
         val rx = Regex("(?<![\\p{L}\\p{N}])" + Regex.escape(n.removeSuffix("s")) + "(?:s|es)?(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE)
         fun best(list: List<String>): String? =
             list.map { it to score(it, rx) }.filter { it.second > Int.MIN_VALUE }.maxByOrNull { it.second }?.first
+        // The book's own glossary entry first.
+        val key = TermSpots.norm(n).removeSuffix("s")
+        runCatching { SpeedRead.book(d).glossary }.getOrNull()?.entries
+            ?.firstOrNull { TermSpots.norm(it.key).removeSuffix("s") == key }
+            ?.let { return Meaning(trim(it.value), true) }
         best(reading(d.id))?.let { return Meaning(trim(it), true) }
         val own = TermSpots.norm(skip)
         val notes = buildList {

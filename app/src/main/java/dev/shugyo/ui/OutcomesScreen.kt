@@ -96,7 +96,7 @@ object OutcomeSteps {
 }
 
 /** Until the simple steps are made: the outcome's answer (or notes) broken into its lines or sentences. */
-private fun fallbackSteps(o: Objective): List<String> {
+internal fun fallbackSteps(o: Objective): List<String> {
     val src = o.answer.ifBlank { o.explain }
     if (src.isBlank()) return emptyList()
     val lines = src.lines().map { it.trim().removePrefix("-").removePrefix("•").trim() }.filter { it.isNotEmpty() }

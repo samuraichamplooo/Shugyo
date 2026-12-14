@@ -132,6 +132,18 @@ fun HomeScreen(loaded: Boolean) {
             }
 
             if (decks.isNotEmpty()) {
+                item(key = "cram") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        InkCard(Modifier.weight(1f), onClick = { Nav.go(Route.Reader()) }, border = NotesColor.copy(alpha = 0.5f)) {
+                            Text("📖 Speed Read", color = Paper, fontWeight = FontWeight.Bold)
+                            Text("The book you scanned, every line, the facts lit up.", color = Soft, fontSize = 13.sp, lineHeight = 17.sp)
+                        }
+                        InkCard(Modifier.weight(1f), onClick = { Nav.go(Route.Cram()) }, border = Seal.copy(alpha = 0.5f)) {
+                            Text("🔥 Cram", color = Paper, fontWeight = FontWeight.Bold)
+                            Text("Terms, mix-ups & outcomes across chapters until they stick.", color = Soft, fontSize = 13.sp, lineHeight = 17.sp)
+                        }
+                    }
+                }
                 item(key = "outcomes") {
                     InkCard(onClick = { Nav.go(Route.Outcomes()) }, border = LearnColor.copy(alpha = 0.4f)) {
                         Text("📋 Rapid review: outcome cards", color = Paper, fontWeight = FontWeight.Bold)

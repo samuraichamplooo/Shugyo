@@ -181,6 +181,25 @@ def star(A, x, y, s, c, a=1.0):
   with A.part('S', x, y, keep=True):
     A.f(f"M{x},{y-s}Q{x+s*0.18},{y-s*0.18} {x+s},{y}Q{x+s*0.18},{y+s*0.18} {x},{y+s}Q{x-s*0.18},{y+s*0.18} {x-s},{y}Q{x-s*0.18},{y-s*0.18} {x},{y-s}Z", c, a)
 
+def flame_emblem(c): return lambda A, x, y, s: A.f(f"M{x},{y-s*1.3}C{x+s*0.9},{y-s*0.3} {x+s*0.9},{y+s*0.9} {x},{y+s}C{x-s*0.9},{y+s*0.9} {x-s*0.9},{y-s*0.3} {x},{y-s*1.3}Z", c)
+def drop_emblem(c): return lambda A, x, y, s: A.f(f"M{x},{y-s*1.2}C{x-s*0.6},{y-s*0.2} {x-s*0.8},{y+s*0.2} {x-s*0.8},{y+s*0.5}C{x-s*0.8},{y+s} {x+s*0.8},{y+s} {x+s*0.8},{y+s*0.5}C{x+s*0.8},{y+s*0.2} {x+s*0.6},{y-s*0.2} {x},{y-s*1.2}Z", c)
+def swirl_emblem(c): return lambda A, x, y, s: A.st(f"M{x+s*0.9},{y}C{x+s*0.9},{y-s} {x-s},{y-s} {x-s},{y}C{x-s},{y+s*0.6} {x},{y+s*0.6} {x},{y}", c, s * 0.45)
+def moon_emblem(c): return lambda A, x, y, s: A.f(f"M{x+s*0.2},{y-s}C{x-s},{y-s*0.8} {x-s},{y+s*0.8} {x+s*0.2},{y+s}C{x-s*0.3},{y+s*0.4} {x-s*0.3},{y-s*0.4} {x+s*0.2},{y-s}Z", c)
+
+def tenugui(A, G, c, c2, dots='#FFFFFF'):
+    """A knotted cloth cap over the top of the head, tails at the side."""
+    k = G.k; y1 = G.hy - G.hry * 0.3
+    a = G.hrx * math.sqrt(1 - 0.3 ** 2) + 0.8
+    peak = G.hy - G.hry * 1.08; c1 = (peak - 0.25 * y1) / 0.75
+    A.f(f"M{50-a},{y1}C{50-a},{c1} {50+a},{c1} {50+a},{y1}Q50,{y1+2.2*k} {50-a},{y1}Z", c)
+    for (x, y) in [(42, G.hy - G.hry * 0.75), (50, G.hy - G.hry * 0.95), (58, G.hy - G.hry * 0.75), (46, G.hy - G.hry * 0.5), (54, G.hy - G.hry * 0.5)]:
+        A.e(x, y, 1.2 * k, 1.2 * k, dots, 0.85)
+    kx, ky = 50 - a + 1, y1 - 1
+    with A.part('C', kx, ky):
+        A.e(kx, ky, 2.6 * k, 2.2 * k, c2)
+        A.f(f"M{kx},{ky}Q{kx-8*k},{ky-6*k} {kx-12*k},{ky-2*k}Q{kx-7*k},{ky+1*k} {kx},{ky+1.5*k}Z", c)
+        A.f(f"M{kx},{ky+1}Q{kx-7*k},{ky+4*k} {kx-9*k},{ky+10*k}Q{kx-4*k},{ky+6*k} {kx},{ky+2.5*k}Z", c2)
+
 # ================================================================ FOX: kit → 3 tails → nine-tailed white kitsune
 
 def fox_tail(A, px, py, ang, L, c, tip, w=8, flame=None, outline=None):
@@ -204,14 +223,23 @@ def fox(stage):
         head(A, G, main); muzzle(A, G, light)
         headband(A, G); eyes(A, G); nose(A, G); cat_mouth(A, G); cheeks(A, G)
     elif stage == 2:
-        main, dark, light, accent = '#F2622E', '#3E1D14', '#FFF1DE', '#FFC145'
-        shadow(A)
-        for ang in (34, 60, 86): fox_tail(A, 57, 80, ang, 36, main, accent, w=8.5)
-        body(A, G, main, light, dark, legc='#4A2318', armc='#4A2318')
-        ears(A, G, main, '#FFD9C4', '#3E1D14', height=1.45, spread=0.62, width=0.45)
+        # Kagaribi: scarlet fur, black stockings, three flame-tipped tails, a ninja plate and war paint.
+        main, dark, light, accent = '#E0402A', '#241514', '#FFEBD6', '#FFC145'
+        shadow(A, 25); aura(A, '#FF6B35', 56, 0.85)
+        for ang in (30, 58, 86): fox_tail(A, 57, 80, ang, 38, main, '#FFE7C2', w=8.5, flame='#FFB830')
+        body(A, G, main, light, dark, legc=dark, armc=dark)
+        # a dark gi vest crossing over the chest, gold sash
+        A.f("M37,58L50,72L50,82L40,82C37,75 36,66 37,58Z", '#3A1F1A'); A.f("M63,58L50,72L50,82L60,82C63,75 64,66 63,58Z", '#3A1F1A')
+        A.f("M36.5,72L63.5,72L62.5,76L37.5,76Z", accent)
+        ears(A, G, main, '#FFD0B8', dark, height=1.5, spread=0.62, width=0.45, tuft=dark)
         head(A, G, main, rx=1.03); muzzle(A, G, light, w=15, h=9.5)
-        headband(A, G, tails=1.3); eyes(A, G, 'sharp'); nose(A, G); cat_mouth(A, G); cheeks(A, G, 0.4)
-        wisp(A, 67, 64, 3.6, '#FFB830', '#FF5E2E')
+        hachigane(A, G, emblem=flame_emblem('#E0402A'))
+        eyes(A, G, 'fierce', iris='#FFC145', lid=main)
+        for sx in (-1, 1):
+            A.st(f"M{50+sx*10},{G.ey+4.4}L{50+sx*15},{G.ey+2.2}", accent, 1.5)
+            A.st(f"M{50+sx*10.5},{G.ey+6.4}L{50+sx*14.5},{G.ey+5}", accent, 1.2)
+        nose(A, G); cat_mouth(A, G)
+        wisp(A, 72, 58, 3.6, '#FFB830', '#FF5E2E'); wisp(A, 26, 30, 2.8, '#FFB830', '#FF5E2E')
     else:
         main, dark, light = '#FFF7EC', '#D62839', '#FFFFFF'
         shadow(A, 26); aura(A, '#FF9F43', 52)
@@ -243,22 +271,27 @@ def otter(stage):
         headband(A, G); eyes(A, G); A.e(50, G.ny - 0.8, 3.6, 2.6, INK); whiskers(A, G); smile(A, G, 2.6); cheeks(A, G)
         A.f("M50,20C47,25 45,28 45,30.5C45,33.5 47.3,35.5 50,35.5C52.7,35.5 55,33.5 55,30.5C55,28 53,25 50,20Z", accent)
     elif stage == 2:
-        main, dark, light, accent = '#6E4E3A', '#3E2A1E', '#F6EBDD', '#2F80ED'
-        shadow(A)
+        # Seseragi: dark river fur, a stream curling round it, a wave-dyed tenugui, sharp blue eyes.
+        main, dark, light, accent = '#4A3326', '#2A1C14', '#F6EBDD', '#2F80ED'
+        shadow(A, 25)
+        # a stream of water curling around
+        A.st("M14,86C8,66 16,50 30,46", '#4FC3F7', 6, 0.75); A.st("M70,48C86,44 92,60 86,72C82,80 74,80 72,74", '#4FC3F7', 6, 0.75)
+        A.st("M14,86C8,66 16,50 30,46", WHITE, 1.4, 0.7)
+        for (x, y, r) in [(20, 40, 2), (90, 50, 1.6), (80, 84, 1.8), (10, 60, 1.4)]: A.e(x, y, r, r, '#BDEBFF', 0.9)
         with A.part('T', 59, 81): A.f("M58,84C72,90 88,88 94,76C88,74 74,78 60,78Z", dark)
         body(A, G, main, light, dark)
-        # long blue scarf
-        A.f("M34,53C42,58 58,58 66,53L67,58C58,63 42,63 33,58Z", accent)
-        with A.part('C', 63, 59): A.f("M62,57C70,58 80,54 88,48L90,52C82,60 72,64 62,62Z", accent); A.f("M80,51L90,48L88,54Z", '#1B5FC1')
-        # a scallop shell held to the chest
+        # a short indigo haori with a white wave hem
+        A.f("M35,58C38,54 62,54 65,58L66,80L56,80L50,64L44,80L34,80Z", '#1F3A6E')
+        A.st("M34,79Q38,76 42,79Q46,76 50,79", WHITE, 1.1, 0.85); A.st("M50,79Q54,76 58,79Q62,76 66,79", WHITE, 1.1, 0.85)
         A.f("M42,70C42,63 58,63 58,70L55.5,74L44.5,74Z", '#FFE3EE')
         for x in (45.5, 50, 54.5): A.st(f"M50,74L{x},65.5", '#E9A6C0', 0.8)
         A.e(44, 71, 3.4, 3.4, main); A.e(56, 71, 3.4, 3.4, main)
         round_ears(A, G, main, light)
         head(A, G, main, ry=0.95); A.e(50, G.hy + 3, G.hrx * 0.82, G.hry * 0.7, light)
         muzzle(A, G, '#FFFFFF', w=12, h=8)
-        headband(A, G, tails=1.3); eyes(A, G, 'sharp'); A.e(50, G.ny - 0.6, 3.0, 2.2, INK); whiskers(A, G); smile(A, G, 2.6); cheeks(A, G, 0.4)
-        gem(A, 50, G.hy - 11.5, 3, '#7FD4FF')
+        tenugui(A, G, '#2F80ED', '#1B5FC1')
+        eyes(A, G, 'fierce', iris='#4FC3F7', lid=light)
+        A.e(50, G.ny - 0.6, 3.0, 2.2, INK); whiskers(A, G); smile(A, G, 2.6)
     else:
         main, dark, light, accent = '#36536E', '#1C3247', '#EEF5FA', '#5CE1E6'
         shadow(A, 28)
@@ -332,13 +365,15 @@ def tanuki(stage):
         A.e(50, 54.5, 13, 3.2, iron2)
         round_ears(A, G, dark, main, r=6, dx=15, dy=-16)
         head(A, G, main); tanuki_mask(A, G, dark); muzzle(A, G, light, w=9, h=6.5, dy=10)
-        headband(A, G, tails=1.3)
-        k = G.k
-        for sx in (-1, 1):
-            x = 50 + sx * G.edx
-            with A.part('E', x, G.ey): A.e(x, G.ey, 3.8 * k, 4.6 * k, WHITE); A.e(x, G.ey + 0.3, 2.9 * k, 3.7 * k, INK); A.e(x + 1, G.ey - 1, 1.1, 1.1, WHITE)
+        # the teapot's lid worn as a hat, a leaf through its knob
+        k = G.k; ty = G.hy - G.hry * 0.72
+        A.e(50, ty, 16 * k, 4.2 * k, iron2); A.f(f"M{50-12*k},{ty}C{50-11*k},{ty-9*k} {50+11*k},{ty-9*k} {50+12*k},{ty}Z", iron)
+        A.e(50, ty - 7.5 * k, 3.4 * k, 2.6 * k, iron2); A.e(50, ty - 8.2 * k, 1.6 * k, 1.1 * k, iron3)
+        for x in (44, 50, 56): A.e(x, ty - 3 * k, 1.1 * k, 1.1 * k, iron3)
+        leaf(A, 52, ty - 8, 8, accent, ang=25)
+        eyes(A, G, 'fierce', iris='#F4C542', lid=main)
         nose(A, G, w=2.8); grin(A, G, 3.6, 0.5, fangs=False); cheeks(A, G, 0.5)
-        leaf(A, 50, G.hy - 15, 8, accent, ang=-20); leaf(A, 22, 50, 5, accent, ang=-60)
+        leaf(A, 22, 50, 5, accent, ang=-60)
     else:
         main, dark, light, accent = '#7A6552', '#33291F', '#F1E6D2', '#3FAE5C'
         shadow(A, 30); aura(A, accent, 52)
@@ -401,20 +436,25 @@ def dragon(stage):
         headband(A, G); eyes(A, G)
         A.e(47.5, 56, 0.9, 0.8, INK); A.e(52.5, 56, 0.9, 0.8, INK); smile(A, G, 3.5); cheeks(A, G)
     elif stage == 2:
-        main, dark, light, accent = '#C81D3A', '#5E0D1B', '#FFC46B', '#FFC145'
-        shadow(A, 26); dragon_wings(A, 0.95, '#8E1B2A', '#4A0A15', by=62, spread=10)
-        spade_tail(A, 60, 80, main, accent, 1.1)
+        # Enryū: blazing orange scales, charcoal wings, a gold chest plate, smoke and a flame at the mouth.
+        main, dark, light, accent = '#F26B1D', '#7A2A0C', '#FFD27A', '#FFE08A'
+        shadow(A, 26); dragon_wings(A, 1.0, '#5A2E1E', '#F26B1D', by=62, spread=10)
+        spade_tail(A, 60, 80, main, '#3A2420', 1.15)
         body(A, G, main, light, dark)
-        for y in (63, 68, 73, 78): A.st(f"M43,{y}Q50,{y+2.4} 57,{y}", '#D9963A', 1.2)
+        A.f("M40,60L60,60L58,72Q50,76 42,72Z", '#D9A21B'); A.st("M40,60L60,60", '#FFF0B3', 1, 0.9)
+        A.e(50, 65.5, 3.2, 3.2, '#E63946'); A.e(49, 64.5, 1, 1, WHITE, 0.8)
         for (x, y) in G.hands:
             for d in (-2.4, 0, 2.4): A.f(f"M{x+d-0.9},{y+3}L{x+d},{y+6}L{x+d+0.9},{y+3}Z", WHITE)
-        horns(A, G, accent, 1.2, 1.0)
+        horns(A, G, '#3A2420', 1.4, 1.2)
         head(A, G, main)
-        for x in (44, 50, 56): A.f(f"M{x-2.4},{G.hy-15.5}L{x},{G.hy-22 if x==50 else G.hy-20}L{x+2.4},{G.hy-15.5}Z", dark)
-        A.e(50, G.ny + 1, 11 * G.k + 1, 7.5 * G.k, light)  # longer snout
+        for x in (40, 46, 54, 60): A.f(f"M{x-2.2},{G.hy-14.5}L{x},{G.hy-21}L{x+2.2},{G.hy-14.5}Z", '#3A2420')
+        A.e(50, G.ny + 1, 11 * G.k + 1, 7.5 * G.k, light)
         A.e(47.4, G.ny - 0.4, 0.9, 0.8, INK); A.e(52.6, G.ny - 0.4, 0.9, 0.8, INK)
-        headband(A, G, tails=1.3); eyes(A, G, 'sharp'); grin(A, G, 4, 1.5)
-        gem(A, 50, 58, 3, accent)
+        hachigane(A, G, emblem=flame_emblem('#F26B1D'), band='#3A2420')
+        eyes(A, G, 'fierce', iris='#FFE08A', lid=main); grin(A, G, 4, 1.5)
+        for sx in (-1, 1): A.f(f"M{50+sx*16},{G.hy+2}L{50+sx*23},{G.hy}L{50+sx*17},{G.hy+5}Z", '#3A2420')
+        wisp(A, 66, G.ny + 4, 2.6, '#FFB830', '#FFF1C2')
+        for (x, y, r) in [(70, G.ny - 4, 2.2), (75, G.ny - 9, 1.6)]: A.e(x, y, r, r, '#B9A9A0', 0.6)
     else:
         main, dark, light, accent = '#5E0F1E', '#2E0710', '#F4C542', '#FFE08A'
         shadow(A, 30); aura(A, '#FF6B35', 54)
@@ -511,20 +551,26 @@ def dog(stage):
         for sx in (-1, 1): A.e(50 + sx * 8, 42.5, 2.4, 1.5, light)
         headband(A, G); eyes(A, G); nose(A, G, w=3.4, dy=-0.3); smile(A, G, 3); cheeks(A, G)
     elif stage == 2:
-        main, dark, light = '#D9853F', '#7A4420', '#FFF4E4'
+        # Hayate: a black-and-tan wind runner with a sky-blue scarf streaming behind and a ninja plate.
+        main, dark, light, tan, wind = '#2E2A33', '#16131A', '#FFF4E4', '#D9A066', '#3FA7D6'
         shadow(A, 25)
-        for (y, x0, x1) in [(48, 6, 26), (60, 2, 24), (72, 8, 28)]: A.st(f"M{x0},{y}L{x1},{y}", WHITE, 2.2, 0.55)
-        with A.part('Q', 62, 72): A.st("M62,72C82,72 86,50 74,48C66,46 64,58 72,58", main, 7); A.e(73, 53, 3, 3, light)
-        body(A, G, main, light, dark)
-        A.f("M36,52C42,58 58,58 64,52L66,57C58,64 42,64 34,57Z", BAND)
-        A.f("M47,59L53,59L50,66Z", BAND2)
-        ears(A, G, main, '#FFD9B8', None, height=1.2, spread=0.62, width=0.4, lean=4)
+        for (y, x0, x1) in [(46, 4, 24), (58, 0, 22), (70, 6, 26)]: A.st(f"M{x0},{y}L{x1},{y}", '#BDEBFF', 2.2, 0.6)
+        with A.part('Q', 62, 72): A.st("M62,72C82,72 86,50 74,48C66,46 64,58 72,58", main, 7); A.e(73, 53, 3, 3, tan)
+        with A.part('C', 38, 55):
+            A.f("M38,52C28,48 16,46 4,50L6,55C18,52 28,54 37,58Z", wind)
+            A.f("M38,56C28,58 18,62 8,62L10,66C20,66 30,63 38,60Z", '#2A7FAF')
+        body(A, G, main, light, dark, legc=main, armc=main)
+        for (x, y) in G.hands: A.e(x, y, 3.6, 3.6, tan)
+        A.e(42.5, 90, 6, 3.3, tan); A.e(57.5, 90, 6, 3.3, tan)
+        A.f("M36,52C42,58 58,58 64,52L66,57C58,64 42,64 34,57Z", wind)
+        ears(A, G, main, tan, None, height=1.25, spread=0.62, width=0.4, lean=4)
         head(A, G, main)
         k = G.k
-        A.f(f"M{50-15*k},{G.hy+5*k}C{50-14*k},{G.hy+15*k} {50-6*k},{G.hy+17*k} 50,{G.hy+17*k}C{50+6*k},{G.hy+17*k} {50+14*k},{G.hy+15*k} {50+15*k},{G.hy+5*k}C{50+9*k},{G.hy+9*k} {50+5*k},{G.hy+7*k} 50,{G.hy+7*k}C{50-5*k},{G.hy+7*k} {50-9*k},{G.hy+9*k} {50-15*k},{G.hy+5*k}Z", light)
+        A.f(f"M{50-15*k},{G.hy+5*k}C{50-14*k},{G.hy+15*k} {50-6*k},{G.hy+17*k} 50,{G.hy+17*k}C{50+6*k},{G.hy+17*k} {50+14*k},{G.hy+15*k} {50+15*k},{G.hy+5*k}C{50+9*k},{G.hy+9*k} {50+5*k},{G.hy+7*k} 50,{G.hy+7*k}C{50-5*k},{G.hy+7*k} {50-9*k},{G.hy+9*k} {50-15*k},{G.hy+5*k}Z", tan)
         muzzle(A, G, light, w=10, h=7, dy=10)
-        for sx in (-1, 1): A.e(50 + sx * 7.5 * k, G.hy - 5 * k, 2.2 * k, 1.4 * k, light)
-        headband(A, G, tails=1.4); eyes(A, G, 'sharp'); nose(A, G, w=3.4, dy=-0.3); grin(A, G, 3.6, 1, fangs=False); cheeks(A, G, 0.4)
+        for sx in (-1, 1): A.e(50 + sx * 7.5 * k, G.hy - 3.2 * k, 2.4 * k, 1.6 * k, tan)
+        hachigane(A, G, emblem=swirl_emblem(NAVY))
+        eyes(A, G, 'fierce', iris='#FFC145', lid=main); nose(A, G, w=3.4, dy=-0.3); grin(A, G, 3.6, 1)
     else:
         main, dark, light = '#8E9AA0', '#4C575D', '#C9D2D6'
         mane, mane2 = '#2FA58F', '#1D7566'
@@ -590,9 +636,10 @@ def rabbit(stage):
         A.st("M34,73L80,26", '#C79A4A', 3)
         A.rot(45, 80, 26); A.f("M72,19L88,19C90,19 90,33 88,33L72,33C70,33 70,19 72,19Z", '#A87B3A'); A.st("M74.5,19L74.5,33", '#8A6430', 1.2); A.st("M85.5,19L85.5,33", '#8A6430', 1.2); A.end()
         A.e(33.5, 73, 3.9, 3.9, main)
-        rabbit_ears(A, G, main, '#FFC6DA', 1.3, droop=-1)
-        head(A, G, main); headband(A, G, tails=1.3)
-        eyes(A, G, 'sharp'); tri_nose(A, G, '#FF8FB8'); cat_mouth(A, G, -1.3); cheeks(A, G, 0.45)
+        rabbit_ears(A, G, main, '#C9B8FF', 1.35, droop=-1, tip='#8F9BD6')
+        head(A, G, main); hachigane(A, G, emblem=moon_emblem(NAVY))
+        eyes(A, G, 'fierce', iris='#E63946', lid=main); tri_nose(A, G, '#FF8FB8'); cat_mouth(A, G, -1.3)
+        for sx in (-1, 1): A.st(f"M{50+sx*10.5},{G.ey+4.6}L{50+sx*14.5},{G.ey+3.2}", '#8F9BD6', 1.3)
     else:
         main, dark, light, accent = '#E6ECFF', '#8F9BD6', '#FFFFFF', '#FFD166'
         shadow(A, 18)
@@ -648,7 +695,7 @@ def eagle(stage):
         head(A, G, slate2)
         A.f(f"M{50-17},{G.hy+3}C{50-16},{G.hy+16} {50+16},{G.hy+16} {50+17},{G.hy+3}C{50+12},{G.hy+6} {50+11},{G.hy+12} 50,{G.hy+12}C{50-11},{G.hy+12} {50-12},{G.hy+6} {50-17},{G.hy+3}Z", cream)
         for sx in (-1, 1): A.f(f"M{50+sx*7},{G.ey+3}C{50+sx*6},{G.ey+8} {50+sx*8},{G.ey+12} {50+sx*10},{G.ey+12}C{50+sx*11},{G.ey+9} {50+sx*10},{G.ey+5} {50+sx*9.5},{G.ey+3}Z", slate2)
-        headband(A, G, tails=1.4)
+        hachigane(A, G, emblem=swirl_emblem(NAVY), plate='#C9D1E0')
         for sx in (-1, 1):
             with A.part('E', 50 + sx * G.edx, G.ey): A.e(50 + sx * G.edx, G.ey, 4.4, 4.8, '#FFC23D')
         eyes(A, G, 'sharp')

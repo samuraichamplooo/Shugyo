@@ -1,0 +1,89 @@
+package dev.shugyo.data
+
+import kotlin.random.Random
+
+/**
+ * Cram: fast recall across chapters, one card at a time. Key terms (say what it means, then flip), mix-ups
+ * (two look-alike terms: say the difference), and learning outcomes (answer it, then see the steps), in
+ * book order section by section.
+ */
+object Cram {
+    sealed interface Card {
+        val id: String
+        val deck: Deck
+        val section: String
+    }
+
+    class TermCard(override val id: String, override val deck: Deck, override val section: String, val term: Term) : Card
+    class MixCard(override val id: String, override val deck: Deck, override val section: String, val a: Term, val b: Term) : Card
+    class OutcomeCard(override val id: String, override val deck: Deck, override val section: String, val o: Objective) : Card
+
+    fun build(decks: List<Deck>, terms: Boolean, mixes: Boolean, outcomes: Boolean, shuffle: Boolean, seed: Int): List<Card> {
+        val out = ArrayList<Card>()
+        for (d in decks) {
+            val pairs = if (mixes) pairs(d) else emptyList()
+            val usedPair = HashSet<String>()
+            val bySection = d.objectives.groupBy { it.section }
+            for ((section, objs) in bySection) {
+                val ts = objs.flatMap { d.termsFor(it) }.distinctBy { it.id }
+                val part = ArrayList<Card>()
+                if (terms) ts.filter { it.definition.isNotBlank() }.forEach { part.add(TermCard("t:${d.id}:${it.id}", d, section, it)) }
+                if (mixes) {
+                    val ids = ts.map { it.id }.toSet()
+                    pairs.filter { (a, b) -> (a.id in ids || b.id in ids) }.forEach { (a, b) ->
+                        val key = listOf(a.id, b.id).sorted().joinToString("|")
+                        if (usedPair.add(key)) part.add(MixCard("m:${d.id}:$key", d, section, a, b))
+                    }
+                }
+                if (outcomes) objs.forEach { part.add(OutcomeCard("o:${d.id}:${it.id}", d, section, it)) }
+                out.addAll(part)
+            }
+        }
+        return if (shuffle) out.shuffled(Random(seed)) else out
+    }
+
+    private val STOP = setOf("the", "of", "and", "or", "a", "an", "in", "to", "for", "by", "on", "with")
+    private fun norm(s: String) = s.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+    private fun stem(w: String) = when {
+        w.length > 4 && w.endsWith("ies") -> w.dropLast(3) + "y"
+        w.length > 3 && w.endsWith("s") && !w.endsWith("ss") -> w.dropLast(1)
+        else -> w
+    }
+    private fun words(t: Term) = norm(Trials.mainName(t)).split(' ').filter { it.length > 2 && it !in STOP }.map(::stem).toSet()
+
+    private fun prefix(a: String, b: String): Int {
+        var i = 0
+        while (i < a.length && i < b.length && a[i] == b[i]) i++
+        return i
+    }
+
+    /**
+     * Terms easily mixed up: they share a word (helper T cell / cytotoxic T cell), a stem (endotoxin /
+     * exotoxin) or a start (bacteriostatic / bactericidal). Each term in at most two pairs.
+     */
+    fun pairs(d: Deck): List<Pair<Term, Term>> {
+        val ts = d.terms.filter { it.definition.isNotBlank() }.distinctBy { norm(Trials.mainName(it)) }
+        val scored = ArrayList<Triple<Term, Term, Double>>()
+        for (i in ts.indices) for (j in i + 1 until ts.size) {
+            val a = ts[i]
+            val b = ts[j]
+            val na = norm(Trials.mainName(a)).replace(" ", "")
+            val nb = norm(Trials.mainName(b)).replace(" ", "")
+            if (na == nb || na.isEmpty() || nb.isEmpty()) continue
+            var s = (words(a) intersect words(b)).size * 2.0
+            if (prefix(na, nb) >= 5) s += 1.5
+            if (prefix(na.reversed(), nb.reversed()) >= 5) s += 1.5
+            if (a.objective.isNotEmpty() && a.objective == b.objective) s += 0.5
+            if (s >= 2.0) scored.add(Triple(a, b, s))
+        }
+        val count = HashMap<String, Int>()
+        val out = ArrayList<Pair<Term, Term>>()
+        for ((a, b, _) in scored.sortedByDescending { it.third }) {
+            if ((count[a.id] ?: 0) >= 2 || (count[b.id] ?: 0) >= 2) continue
+            count[a.id] = (count[a.id] ?: 0) + 1
+            count[b.id] = (count[b.id] ?: 0) + 1
+            out.add(a to b)
+        }
+        return out
+    }
+}

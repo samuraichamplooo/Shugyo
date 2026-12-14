@@ -183,6 +183,8 @@ fun Root(activity: Activity) {
                 is Route.Report -> ReportScreen(route.deckId)
                 is Route.ExamSetup -> ExamSetupScreen(route.deckId)
                 is Route.Outcomes -> OutcomesScreen(route.deckId)
+                is Route.Reader -> SpeedReadScreen(route.deckId)
+                is Route.Cram -> CramScreen(route.deckId)
                 Route.Exam -> ExamScreen()
                 Route.ExamResults -> ExamResultsScreen()
                 is Route.Trial -> TrialScreen(route.deckId, route.section)
