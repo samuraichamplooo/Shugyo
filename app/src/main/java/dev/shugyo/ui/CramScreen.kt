@@ -47,6 +47,7 @@ import dev.shugyo.data.Cram
 import dev.shugyo.data.Stats
 import dev.shugyo.data.Store
 import dev.shugyo.data.Term
+import dev.shugyo.data.Trials
 
 /**
  * Cram: one card at a time across the chapters you pick. Say the answer, flip, then "Again" (it comes back
@@ -72,6 +73,9 @@ fun CramScreen(deckId: String) {
     var questions by remember { mutableStateOf(true) }
     fun others(n: Int) = listOf(terms, mixes, outcomes, questions).count { it } - n
     var shuffle by remember { mutableStateOf(false) }
+    // How to answer, like Quizlet: flip, multiple choice, or write it. Choice can ask for the term or the meaning.
+    var mode by remember { mutableIntStateOf(0) }
+    var answerWith by remember { mutableIntStateOf(0) }
     var round by remember { mutableIntStateOf(0) }
     var onlyMissed by remember { mutableStateOf<Set<String>?>(null) }
     val sets = decks.filter { it.id in chosen }.sortedBy { it.created }
@@ -84,6 +88,7 @@ fun CramScreen(deckId: String) {
     // Each time a question comes round again it starts fresh.
     var seen by remember(all) { mutableIntStateOf(0) }
     val qstate = remember(all, seen) { QState() }
+    var result by remember(all, seen) { mutableStateOf<Boolean?>(null) }
     var done by remember(all) { mutableIntStateOf(0) }
 
     // Full screen: just the card and the buttons (back or ✕ brings the options back).
@@ -126,6 +131,15 @@ fun CramScreen(deckId: String) {
                 Chip("🎯 Outcomes", outcomes) { if (!outcomes || others(1) > 0) { onlyMissed = null; outcomes = !outcomes } }
                 Chip("❓ Questions", questions) { if (!questions || others(1) > 0) { onlyMissed = null; questions = !questions } }
                 Chip("🔀 Shuffle", shuffle) { shuffle = !shuffle }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Chip("↻ Flip", mode == 0) { mode = 0; seen++ }
+                Chip("🔘 Choice", mode == 1) { mode = 1; seen++ }
+                Chip("⌨️ Write", mode == 2) { mode = 2; seen++ }
+                if (mode == 1) {
+                    Chip("Answer: term", answerWith == 0) { answerWith = 0; seen++ }
+                    Chip("Answer: meaning", answerWith == 1) { answerWith = 1; seen++ }
+                }
             }
             // How far through the pile.
             val total = all.size.coerceAtLeast(1)
@@ -174,6 +188,11 @@ fun CramScreen(deckId: String) {
                 val where = listOf(card.deck.title.substringBefore(':'), card.section.substringBefore(' ')).filter { it.isNotBlank() }.joinToString(" · ")
                 Text("❓ $where", style = Label)
                 QuestionCard(card.q, qstate) { ok -> Stats.award(if (ok) 3 else 1) }
+            } else if (askable(card, mode)) {
+                AskTerm(card, mode, answerWith, "${card.id}:$seen:$mode:$answerWith", if (full) tall else 0.dp, result) { ok ->
+                    if (result == null) Fx.answer(ok)
+                    result = ok
+                }
             } else {
                 CramCardView(card, flipped, if (full) tall else 260.dp) { flipped = !flipped }
             }
@@ -191,18 +210,19 @@ fun CramScreen(deckId: String) {
                     .padding(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (card is Cram.QCard) {
-                    val right = card.q.isRight(qstate.picked)
+                if (card is Cram.QCard || askable(card, mode)) {
+                    val answered = if (card is Cram.QCard) qstate.checked else result != null
+                    val right = if (card is Cram.QCard) card.q.isRight(qstate.picked) else result == true
                     BigButton(
-                        if (!qstate.checked) "Answer it above" else if (right) "✓ Next" else "😕 Next (it'll come back)", {
+                        if (!answered) "Answer it above" else if (right) "✓ Next" else "😕 Next (it'll come back)", {
                             pile.removeAt(0)
                             if (right) done++ else {
                                 if (card.id !in missed) missed.add(card.id)
                                 pile.add(minOf(4, pile.size), card)
                             }
                             seen++
-                        }, Modifier.weight(1f), color = if (!qstate.checked) CardHigh else if (right) Good else Seal,
-                        textColor = if (right) Ink else Paper, enabled = qstate.checked,
+                        }, Modifier.weight(1f), color = if (!answered) CardHigh else if (right) Good else Seal,
+                        textColor = if (right) Ink else Paper, enabled = answered,
                     )
                 } else if (!flipped) {
                     BigButton("Show answer", { flipped = true }, Modifier.weight(1f), color = LearnColor, textColor = Ink)
@@ -335,5 +355,113 @@ private fun MixSide(t: Term) {
         Text(t.term, color = termColor(t.term), fontSize = 19.sp, fontWeight = FontWeight.Bold)
         Text(t.definition, color = Paper, fontSize = 16.sp, lineHeight = 23.sp)
         if (t.mnemonic.isNotBlank()) Text("🧠 " + t.mnemonic, color = Gold, fontSize = 13.sp, lineHeight = 18.sp)
+    }
+}
+
+/** Whether a card is asked in this answer mode (otherwise it's a flip card: outcomes always are). */
+private fun askable(card: Cram.Card, mode: Int): Boolean = when (card) {
+    is Cram.TermCard -> mode == 2 || (mode == 1 && Cram.others(card.term, card.deck, card.section).size >= 2)
+    is Cram.MixCard -> mode != 0
+    else -> false
+}
+
+/**
+ * A key term (or a mix-up pair) asked Quizlet-style: pick the right one of a few look-alikes, or type the
+ * term from its meaning (small typos are fine; "I was right" overrides a miss).
+ */
+@Composable
+private fun AskTerm(card: Cram.Card, mode: Int, answerWith: Int, key: String, minHeight: androidx.compose.ui.unit.Dp, result: Boolean?, onResult: (Boolean) -> Unit) {
+    val asked = remember(key) {
+        val rnd = kotlin.random.Random(key.hashCode())
+        when (card) {
+            is Cram.TermCard -> card.term to (Cram.others(card.term, card.deck, card.section) + card.term).shuffled(rnd)
+            is Cram.MixCard -> (if (rnd.nextBoolean()) card.a else card.b) to listOf(card.a, card.b).shuffled(rnd)
+            else -> null
+        }
+    } ?: return
+    val (t, options) = asked
+    // The meaning is shown and the term is the answer, except "Answer: meaning" in multiple choice.
+    val showMeaning = mode == 2 || card is Cram.MixCard || answerWith == 0
+    var picked by remember(key) { mutableIntStateOf(-1) }
+    var typed by remember(key) { mutableStateOf("") }
+    var hint by remember(key) { mutableStateOf(false) }
+    val accent = termColor(t.term)
+    val shape = RoundedCornerShape(20.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = minHeight)
+            .clip(shape)
+            .background(Card)
+            .background(accent.copy(alpha = 0.04f))
+            .border(1.5.dp, accent.copy(alpha = 0.5f), shape)
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        val where = listOf(card.deck.title.substringBefore(':'), card.section.substringBefore(' ')).filter { it.isNotBlank() }.joinToString(" · ")
+        Text(where, style = Label)
+        Text(
+            when {
+                card is Cram.MixCard -> "⚖️ Which one is this?"
+                mode == 2 -> "⌨️ Write the term"
+                showMeaning -> "🔘 Which term means…"
+                else -> "🔘 What does it mean?"
+            },
+            color = if (card is Cram.MixCard) Gold else accent, fontWeight = FontWeight.Bold,
+        )
+        if (showMeaning) RichText(t.definition, color = Paper, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 19.sp, lineHeight = 27.sp))
+        else Text(t.term, color = accent, fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(4.dp))
+        if (mode == 1 || (card is Cram.MixCard && mode != 2)) {
+            options.forEachIndexed { i, o ->
+                ChoiceRow(
+                    text = if (showMeaning) o.term else o.definition,
+                    multi = false, picked = i == picked, checked = result != null, right = o.id == t.id,
+                ) {
+                    if (result == null) {
+                        picked = i
+                        onResult(o.id == t.id)
+                    }
+                }
+            }
+        } else {
+            if (hint && result == null) Text(Trials.letterHint(t), color = CardsColor, fontWeight = FontWeight.Bold, fontSize = 18.sp, letterSpacing = 1.sp)
+            val others = if (card is Cram.MixCard) listOf(card.a, card.b) else card.deck.terms
+            androidx.compose.material3.OutlinedTextField(
+                value = typed,
+                onValueChange = { if (result == null) typed = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                placeholder = { Text("Type the term…", color = Faint) },
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None,
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Done, autoCorrectEnabled = false,
+                ),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = {
+                    if (typed.isNotBlank() && result == null) onResult(Trials.matches(t, typed, others))
+                }),
+                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Paper, unfocusedTextColor = Paper, focusedBorderColor = accent, unfocusedBorderColor = Line, cursorColor = accent,
+                ),
+            )
+            if (result == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!hint) GhostButton("Hint", { hint = true }, Modifier.weight(1f))
+                GhostButton("Don't know", { onResult(false) }, Modifier.weight(1f))
+                BigButton("Check", { onResult(Trials.matches(t, typed, others)) }, Modifier.weight(1.4f), color = accent, textColor = Ink, enabled = typed.isNotBlank())
+            }
+        }
+        // The answer, once it's in.
+        if (result != null) {
+            Spacer(Modifier.height(4.dp))
+            Text(if (result) "✓ Right!" else "✗ Not quite. It's:", color = if (result) Good else Bad, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text(t.term, color = accent, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text(t.definition, color = Soft, fontSize = 15.sp, lineHeight = 21.sp)
+            if (t.mnemonic.isNotBlank()) Text("🧠 " + t.mnemonic, color = Gold, fontSize = 13.sp, lineHeight = 18.sp)
+            if (card is Cram.MixCard) {
+                val other = if (t.id == card.a.id) card.b else card.a
+                Text("vs ${other.term}: ${other.definition}", color = Faint, fontSize = 13.sp, lineHeight = 18.sp)
+            }
+            if (!result && mode == 2 && typed.isNotBlank()) GhostButton("I was right ✓", { onResult(true) }, Modifier.fillMaxWidth(), color = Good)
+        }
     }
 }

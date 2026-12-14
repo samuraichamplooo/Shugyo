@@ -51,6 +51,13 @@ object Cram {
         return if (shuffle) out.shuffled(Random(seed)) else out
     }
 
+    /** Wrong choices for a key term: the terms most easily mixed up with it, each with its own meaning. */
+    fun others(t: Term, d: Deck, section: String): List<Term> =
+        Trials.lookAlikes(t, d.terms, section)
+            .filter { it.definition.isNotBlank() && norm(it.definition) != norm(t.definition) && norm(Trials.mainName(it)) != norm(Trials.mainName(t)) }
+            .distinctBy { norm(Trials.mainName(it)) }
+            .take(3)
+
     private val STOP = setOf("the", "of", "and", "or", "a", "an", "in", "to", "for", "by", "on", "with")
     private fun norm(s: String) = s.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
     private fun stem(w: String) = when {
