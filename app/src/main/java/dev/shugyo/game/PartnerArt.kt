@@ -29,7 +29,14 @@ class Pose(
     val glow: Float = 0f,
     val flicker: Float = 0f,
     val twinkle: Float = 0f,
-)
+    /** A face to pull ([Expr]). */
+    val expr: Int = 0,
+) {
+    /** The same pose with [e]'s face (eyes narrowing as that face needs). */
+    fun withExpr(e: Int) = Pose(
+        maxOf(blink, Expr.lid(e)), earL, earR, tail, wag, wing, cloth, glow, flicker, twinkle, e,
+    )
+}
 
 /** Draws the animal partners (fox, otter, tanuki, dragon, cat, dog, rabbit, eagle) from [PartnerData]. */
 internal object PartnerArt {
@@ -72,6 +79,20 @@ internal object PartnerArt {
         }
     }
 
+    /** Where a partner's head is in this drawing (just above and beside its eyes): for sweat and anger marks. */
+    fun DrawScope.headSpot(index: Int, stage: Int): Offset {
+        val i = index * 3 + (stage.coerceIn(1, 3) - 1)
+        val a = anchor(i)
+        val s = PartnerData.scale[i]
+        val box = min(size.width, size.height)
+        val k = box / 100f
+        val ox = (size.width - box) / 2f
+        val oy = (size.height - box) / 2f
+        val x = a[0] + a[2] * 1.15f
+        val y = a[1] - a[2] * 1.0f
+        return Offset(ox + (50f + (x - 50f) * s) * k, oy + (93f + (y - 93f) * s) * k)
+    }
+
     /** Whether partner [index] has a drawing. */
     fun has(index: Int) = index in 0 until count
 
@@ -107,7 +128,14 @@ internal object PartnerArt {
         }) {
             val dressed = outfit.isNotEmpty() && !silhouette
             if (dressed) drawGear(anchor(i), outfit, behind = true)
-            for (sh in list) drawShape(sh, silhouette, null, pose)
+            val expr = if (silhouette) Expr.NONE else pose?.expr ?: Expr.NONE
+            val hide = Expr.hidesEyes(expr)
+            for (sh in list) if (!(hide && sh.part == 'E')) drawShape(sh, silhouette, null, pose)
+            if (expr != Expr.NONE) {
+                val a = anchor(i)
+                val half = a[2] / 2f
+                drawExpression(expr, Offset(a[0] - half, a[1]), Offset(a[0] + half, a[1]), a[2] * 0.22f, Offset(a[0], a[1] + a[2] * 0.5f))
+            }
             if (dressed) drawGear(anchor(i), outfit, behind = false)
             if (flash > 0f) {
                 // A white flash over the solid parts when hit.

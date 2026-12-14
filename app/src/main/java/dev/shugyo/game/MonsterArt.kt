@@ -88,9 +88,24 @@ internal fun DrawScope.drawMonster(sp: Species, stage: Int, silhouette: Boolean,
 
     val blink = pose?.blink ?: 0f
 
-    /** Eyes and mouth: [gap] between the eyes, [sc] their size. */
+    val expr = pose?.expr ?: Expr.NONE
+    /** The face for the moment (hurt, shouting, cheering…) over or instead of its usual one. */
     fun face(fx: Float, fy: Float, gap: Float, sc: Float, mouth: Boolean = true, my: Float = fy + 9f * sc) {
         if (silhouette) return
+        val one = sp.eyes == 5
+        val l = Offset(X(if (one) fx else fx - gap), Y(fy))
+        val r = Offset(X(if (one) fx else fx + gap), Y(fy))
+        val es = R(4.5f * sc * (if (one) 1.4f else 1f))
+        if (Expr.hidesEyes(expr)) {
+            drawExpression(expr, l, r, es, Offset(X(fx), Y(my + 1f * sc)))
+            return
+        }
+        usualFace(fx, fy, gap, sc, mouth, my)
+        if (expr != Expr.NONE) drawExpression(expr, l, r, es, Offset(X(fx), Y(my + 1f * sc)))
+    }
+
+    /** Eyes and mouth: [gap] between the eyes, [sc] their size. */
+    fun usualFace(fx: Float, fy: Float, gap: Float, sc: Float, mouth: Boolean, my: Float) {
         if (sp.eyes == 5) {
             // One big eye.
             withTransform({ scale(1f, 1f - 0.9f * blink, Offset(X(fx), Y(fy))) }) {

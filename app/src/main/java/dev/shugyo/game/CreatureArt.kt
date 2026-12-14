@@ -83,6 +83,8 @@ fun CreatureView(
     tint: Color = Color.Unspecified,
     /** Gear to show on a partner (null: your partner wears what you've put on it in the Shop). */
     outfit: Set<String>? = null,
+    /** Low on HP: a worried, sweaty face. */
+    low: Boolean = false,
 ) {
     val partnerNo = species.key.removePrefix("starter:").takeIf { species.key.startsWith("starter:") }?.toIntOrNull()
     val worn = when {
@@ -100,6 +102,12 @@ fun CreatureView(
     val flash = remember { Animatable(0f) }
     val faint = remember { Animatable(0f) }
     val wind = remember { Animatable(0f) }
+    // Faces for the moment, and the body's recoil from a hit.
+    var hurtFace by remember { mutableStateOf(false) }
+    var fierceFace by remember { mutableStateOf(false) }
+    var shoutFace by remember { mutableStateOf(false) }
+    var happyFace by remember { mutableStateOf(false) }
+    val recoil = remember { Animatable(0f) }
     val hurtNow = androidx.compose.runtime.rememberUpdatedState(hurt)
     val powerNow = androidx.compose.runtime.rememberUpdatedState(power)
     LaunchedEffect(hitKey) {
@@ -111,8 +119,34 @@ fun CreatureView(
         for (v in steps) shake.animateTo(v * a, tween(if (a > 1.4f) 40 else 45))
         flash.animateTo(0f, tween(250))
     }
+    LaunchedEffect(hitKey) {
+        if (hitKey == 0) return@LaunchedEffect
+        // Struck: eyes squeezed shut, mouth open, knocked back and squashed, then it springs back.
+        hurtFace = true
+        fierceFace = false
+        shoutFace = false
+        val a = hurtNow.value.coerceIn(0.6f, 1.8f)
+        launch {
+            recoil.snapTo(0f)
+            recoil.animateTo(a, tween(70, easing = FastOutLinearInEasing))
+            recoil.animateTo(0f, spring(dampingRatio = 0.42f, stiffness = 240f))
+        }
+        delay(if (a > 1.3f) 800 else 560)
+        hurtFace = false
+    }
+    LaunchedEffect(cheerKey) {
+        if (cheerKey == 0) return@LaunchedEffect
+        happyFace = true
+        delay(950)
+        happyFace = false
+    }
     LaunchedEffect(windKey) {
         if (windKey == 0) return@LaunchedEffect
+        fierceFace = true
+        launch {
+            delay(1300)
+            if (!shoutFace) fierceFace = false
+        }
         wind.animateTo(1f, tween(200, easing = FastOutSlowInEasing))
         // No attack came (a glower, a lean-in): straighten up again.
         delay(650)
@@ -121,6 +155,15 @@ fun CreatureView(
     LaunchedEffect(attackKey) {
         if (attackKey == 0) return@LaunchedEffect
         launch { wind.animateTo(0f, tween(90)) }
+        // A battle cry as it lunges, the glare held a moment after.
+        launch {
+            fierceFace = true
+            shoutFace = true
+            delay(430)
+            shoutFace = false
+            delay(260)
+            fierceFace = false
+        }
         val p = powerNow.value.coerceIn(0.5f, 2.5f)
         lunge.animateTo(p, tween(if (p > 1.3f) 110 else 140))
         if (p > 1.3f) delay(70)
@@ -141,15 +184,20 @@ fun CreatureView(
             val breathe = life?.breathe?.value ?: 0f
             val wob = wobble?.value ?: 0f
             val wv = wind.value
-            translationX = shake.value * w * 0.06f + lunge.value * w * 0.14f * dir - wv * w * 0.07f * dir +
-                (tremor?.value ?: 0f) * w * 0.016f + wob * w * 0.035f
+            val ln = lunge.value
+            val rc = recoil.value
+            translationX = shake.value * w * 0.06f + ln * w * 0.14f * dir - wv * w * 0.07f * dir +
+                (tremor?.value ?: 0f) * w * 0.016f + wob * w * 0.035f - rc * w * 0.05f * dir
             translationY = (if (lift != null && !fainted) -lift.value * w * (if (sleepy) 0.012f else 0.025f) else 0f) +
                 faint.value * w * 0.12f - hop * w * 0.16f + wv * w * 0.03f
-            rotationZ = faint.value * 80f * dir + wob * 9f + (if (sleepy && !fainted) 9f * dir else 0f) - wv * 6f * dir
+            // Leaning into the lunge, thrown back by a hit.
+            rotationZ = faint.value * 80f * dir + wob * 9f + (if (sleepy && !fainted) 9f * dir else 0f) - wv * 6f * dir +
+                ln * 9f * dir - rc * 11f * dir + (if (low && !fainted) -3f * dir else 0f)
             alpha = 1f - faint.value * 0.6f
             transformOrigin = TransformOrigin(0.5f, 0.93f)
-            scaleY = 1f + breathe * 0.028f + hop * 0.07f - squash * 0.12f - wv * 0.13f
-            scaleX = 1f - breathe * 0.012f - hop * 0.04f + squash * 0.1f + wv * 0.09f
+            // Stretched along the lunge, squashed by the impact.
+            scaleY = 1f + breathe * 0.028f + hop * 0.07f - squash * 0.12f - wv * 0.13f - ln * 0.06f - rc * 0.09f - (if (low) 0.02f else 0f)
+            scaleX = 1f - breathe * 0.012f - hop * 0.04f + squash * 0.1f + wv * 0.09f + ln * 0.1f + rc * 0.06f
         },
     ) {
         val mirror = faceLeft
@@ -162,11 +210,38 @@ fun CreatureView(
             }
         }
         val partner = partnerNo
+        val expr = when {
+            silhouette -> Expr.NONE
+            fainted -> Expr.KO
+            hurtFace -> Expr.HURT
+            shoutFace -> Expr.SHOUT
+            fierceFace -> Expr.FIERCE
+            happyFace -> Expr.HAPPY
+            woozy -> Expr.DIZZY
+            sleepy -> Expr.NONE
+            low -> Expr.TIRED
+            else -> Expr.NONE
+        }
+        val faced = if (expr == Expr.NONE) pose else (pose ?: Pose()).withExpr(expr)
         val draw: DrawScope.() -> Unit = {
             if (partner != null && PartnerArt.has(partner)) {
-                with(PartnerArt) { drawPartner(partner, stage, silhouette, flash.value, pose, worn) }
+                with(PartnerArt) { drawPartner(partner, stage, silhouette, flash.value, faced, worn) }
             } else {
-                drawCreature(species, stage, silhouette, flash.value, pose)
+                drawCreature(species, stage, silhouette, flash.value, faced)
+            }
+            // Sweat when hurt or worn out, an anger mark when it glares.
+            if (expr == Expr.HURT || expr == Expr.TIRED || expr == Expr.FIERCE || expr == Expr.SHOUT) {
+                val head = if (partner != null && PartnerArt.has(partner)) with(PartnerArt) { headSpot(partner, stage) }
+                else Offset(size.width * 0.74f, size.height * 0.24f)
+                val u = size.width * 0.06f
+                when (expr) {
+                    Expr.HURT -> {
+                        sweat(head, u * 1.1f)
+                        sweat(Offset(head.x + u * 1.4f, head.y + u * 1.3f), u * 0.75f, 0.85f)
+                    }
+                    Expr.TIRED -> sweat(Offset(head.x, head.y + u * 0.6f), u * 0.9f, 0.9f)
+                    else -> angerMark(head, u * 1.5f)
+                }
             }
         }
         if (mirror) {
@@ -458,7 +533,8 @@ fun DrawScope.drawCreature(sp: Species, stage: Int, silhouette: Boolean, flash: 
     val fy = cy - ry * 0.08f
     oval(cx - 17, fy + 7, 4f, 2.6f, Blush, 0.55f)
     oval(cx + 17, fy + 7, 4f, 2.6f, Blush, 0.55f)
-    for (sx in listOf(-1f, 1f)) {
+    val expr = if (silhouette) Expr.NONE else pose?.expr ?: Expr.NONE
+    if (!Expr.hidesEyes(expr)) for (sx in listOf(-1f, 1f)) {
         val ex = cx + sx * 9.5f
         withTransform({ if (pose != null) scale(1f, 1f - 0.9f * pose.blink, Offset(X(ex), Y(fy))) }) {
         when (sp.eyes) {
@@ -490,6 +566,7 @@ fun DrawScope.drawCreature(sp: Species, stage: Int, silhouette: Boolean, flash: 
         }
         else -> line(path { m(cx - 3.5f, my); q(cx, my + 3.5f, cx + 3.5f, my) }, Ink, 1.8f)
     }
+    if (expr != Expr.NONE) drawExpression(expr, Offset(X(cx - 9.5f), Y(fy)), Offset(X(cx + 9.5f), Y(fy)), R(4.6f), Offset(X(cx), Y(my + 1f)))
 
     // Evolved forms: a chest gem, then a crown.
     if (stage >= 2) {

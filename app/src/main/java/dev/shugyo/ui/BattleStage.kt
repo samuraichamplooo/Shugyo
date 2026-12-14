@@ -885,6 +885,7 @@ fun BattleStage(bout: Bout, modifier: Modifier = Modifier, height: Dp = battleHe
                     power = s.foePower, hurt = s.foeHurt, windKey = s.foeWind,
                     tremble = s.foeStatus == Status.PARALYZE, sleepy = s.foeStatus == Status.SLEEP, woozy = s.foeStatus == Status.DAZE,
                     tint = statusTint(s.foeStatus) ?: if (!bout.befriends && s.rage > 0.55f) Color(0xFFFF2040).copy(alpha = ((s.rage - 0.55f) / 0.45f).coerceIn(0f, 1f)) else Color.Unspecified,
+                    low = !s.foeDown && bout.foeMax > 0 && s.shownFoe * 10 <= bout.foeMax * 3,
                 )
                 StatusOverlay(s.foeStatus, Modifier.fillMaxSize())
                 Emote(s.foeEmote, Modifier.align(Alignment.TopStart))
@@ -909,6 +910,7 @@ fun BattleStage(bout: Bout, modifier: Modifier = Modifier, height: Dp = battleHe
                     tremble = s.meStatus == Status.PARALYZE, sleepy = s.meStatus == Status.SLEEP, woozy = s.meStatus == Status.DAZE,
                     tint = statusTint(s.meStatus) ?: Color.Unspecified,
                     outfit = if (s.bladeOut) bagNow.worn - Weapons.ids else null,
+                    low = !s.meDown && bout.myMax > 0 && s.shownMe * 10 <= bout.myMax * 3,
                 )
                 StatusOverlay(s.meStatus, Modifier.fillMaxSize())
                 Emote(s.meEmote, Modifier.align(Alignment.TopEnd))
