@@ -188,6 +188,14 @@ fun CramScreen(deckId: String) {
                 val where = listOf(card.deck.title.substringBefore(':'), card.section.substringBefore(' ')).filter { it.isNotBlank() }.joinToString(" · ")
                 Text("❓ $where", style = Label)
                 QuestionCard(card.q, qstate) { ok -> Stats.award(if (ok) 3 else 1) }
+            } else if (card is Cram.OutcomeCard && askable(card, mode)) {
+                Text("🎯 Learning objective · fill the blanks", color = LearnColor, fontWeight = FontWeight.Bold)
+                OutcomeBlanksCard(card.deck, card.o, "${card.id}:$seen") { first ->
+                    if (result == null) {
+                        Fx.answer(first)
+                        result = first
+                    }
+                }
             } else if (askable(card, mode)) {
                 AskTerm(card, mode, answerWith, "${card.id}:$seen:$mode:$answerWith", if (full) tall else 0.dp, result) { ok ->
                     if (result == null) Fx.answer(ok)
@@ -359,7 +367,15 @@ private fun MixSide(t: Term) {
 }
 
 /** Whether a card is asked in this answer mode (otherwise it's a flip card: outcomes always are). */
+private val blankable = HashMap<String, Boolean>()
+
 private fun askable(card: Cram.Card, mode: Int): Boolean = when (card) {
+    // A learning objective becomes fill-in-the-blanks (its steps with the key words blanked).
+    is Cram.OutcomeCard -> mode != 0 && synchronized(blankable) {
+        blankable.getOrPut(card.id + card.o.steps.size) {
+            dev.shugyo.data.Cloze.forOutcome(card.deck, card.o, card.o.steps.ifEmpty { fallbackSteps(card.o) }) != null
+        }
+    }
     is Cram.TermCard -> mode == 2 || (mode == 1 && Cram.others(card.term, card.deck, card.section).size >= 2)
     is Cram.MixCard -> mode != 0
     else -> false

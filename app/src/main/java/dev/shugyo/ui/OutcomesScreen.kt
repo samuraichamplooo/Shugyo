@@ -304,7 +304,7 @@ private fun OutcomeCard(d: Deck, o: Objective, hidden: Boolean, onReveal: () -> 
  * [onDone] hears whether every blank was right on the first check.
  */
 @Composable
-private fun OutcomeBlanksCard(d: Deck, o: Objective, key: String, onDone: (Boolean) -> Unit) {
+internal fun OutcomeBlanksCard(d: Deck, o: Objective, key: String, onDone: (Boolean) -> Unit) {
     val pz = remember(key, o.steps) { Cloze.forOutcome(d, o, o.steps.ifEmpty { fallbackSteps(o) }) }
     InkCard(Modifier.fillMaxWidth()) {
         val label = d.outcomeLabel(o)

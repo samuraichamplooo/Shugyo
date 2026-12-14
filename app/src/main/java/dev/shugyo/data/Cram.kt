@@ -27,23 +27,27 @@ object Cram {
             val usedPair = HashSet<String>()
             val bySection = d.objectives.groupBy { it.section }
             for ((section, objs) in bySection) {
-                val ts = objs.flatMap { d.termsFor(it) }.distinctBy { it.id }
                 val part = ArrayList<Card>()
-                if (terms) ts.filter { it.definition.isNotBlank() }.forEach { part.add(TermCard("t:${d.id}:${it.id}", d, section, it)) }
-                if (mixes) {
-                    val ids = ts.map { it.id }.toSet()
-                    pairs.filter { (a, b) -> (a.id in ids || b.id in ids) }.forEach { (a, b) ->
-                        val key = listOf(a.id, b.id).sorted().joinToString("|")
-                        if (usedPair.add(key)) part.add(MixCard("m:${d.id}:$key", d, section, a, b))
+                val shown = HashSet<String>()
+                // Each learning objective first, then its own key terms, their mix-ups, and its questions.
+                for (o in objs) {
+                    if (outcomes) part.add(OutcomeCard("o:${d.id}:${o.id}", d, section, o))
+                    val ts = d.termsFor(o).filter { it.definition.isNotBlank() && shown.add(it.id) }
+                    if (terms) ts.forEach { part.add(TermCard("t:${d.id}:${it.id}", d, section, it)) }
+                    if (mixes) {
+                        val ids = ts.map { it.id }.toSet()
+                        pairs.filter { (a, b) -> a.id in ids || b.id in ids }.forEach { (a, b) ->
+                            val key = listOf(a.id, b.id).sorted().joinToString("|")
+                            if (usedPair.add(key)) part.add(MixCard("m:${d.id}:$key", d, section, a, b))
+                        }
                     }
-                }
-                if (outcomes) objs.forEach { part.add(OutcomeCard("o:${d.id}:${it.id}", d, section, it)) }
-                // Two practice questions per outcome: understanding and a scenario first (the key terms
-                // already cover plain recall).
-                if (questions) objs.forEach { o ->
-                    val qs = d.questionsFor(o).sortedByDescending { it.level }
-                    val picked = (listOfNotNull(qs.firstOrNull { it.level == 3 }, qs.firstOrNull { it.level == 2 }) + qs).distinct().take(2)
-                    picked.forEach { q -> part.add(QCard("q:${d.id}:${q.id}", d, section, q.shuffledChoices(Random((q.id + seed).hashCode())))) }
+                    // Two practice questions per objective: understanding and a scenario first (the key terms
+                    // already cover plain recall).
+                    if (questions) {
+                        val qs = d.questionsFor(o).sortedByDescending { it.level }
+                        val picked = (listOfNotNull(qs.firstOrNull { it.level == 3 }, qs.firstOrNull { it.level == 2 }) + qs).distinct().take(2)
+                        picked.forEach { q -> part.add(QCard("q:${d.id}:${q.id}", d, section, q.shuffledChoices(Random((q.id + seed).hashCode())))) }
+                    }
                 }
                 out.addAll(part)
             }
