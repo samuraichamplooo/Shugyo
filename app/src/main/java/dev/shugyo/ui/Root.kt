@@ -165,7 +165,7 @@ fun Root(activity: Activity) {
             },
             label = "screens",
         ) { route ->
-            androidx.compose.runtime.CompositionLocalProvider(LocalMood provides moodFor(route)) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalMood provides moodNow(route)) {
             when (route) {
                 Route.Home -> HomeScreen(loaded)
                 Route.Browser -> BrowserScreen(browser)

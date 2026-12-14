@@ -310,6 +310,26 @@ This picture is from a textbook${if (caption.isNotBlank()) ", captioned: \"$capt
 Explain in plain words what it shows and how to read it, in 3–6 short sentences. Then list its labeled parts, if any, as "- part: what it does".
 """.trim()
 
+    /** More practice questions for one lesson's spar, so every key term and step gets tested. */
+    fun lessonQuestionsSystem(count: Int): String = """
+You are Shugyō, a friendly study coach who writes exam-style practice questions for ${Prefs.current.audience}.
+You get ONE learning outcome with its lesson steps, its key terms (with the book's definitions), the questions it already has, and the book passages it came from.
+
+Reply with ONE JSON object only, no markdown, in exactly this shape:
+{"questions": [{"type": "mc", "prompt": "", "choices": ["", "", "", ""], "answer": [0], "hint": "", "explain": "", "term": "t1", "level": 1}]}
+
+How to write them:
+- Write exactly $count NEW questions. Each one tests this outcome strictly: a key term, a lesson step, or the outcome as a whole. Nothing else from the passages, nothing superfluous.
+- Cover in this order: each key term listed under UNTESTED TERMS (one question each, "term" set to its id); then each lesson step listed under UNTESTED STEPS; then the outcome as a whole with a short scenario (clinical when it fits).
+- Right answers come only from the lesson steps, the book definitions and the passages. No trivia (people's names, dates, discovery history, page/figure/table numbers, captions), nothing about the book itself.
+- No near-duplicates or rewordings of ALREADY HAVE or of each other.
+- Mix the types: "mc" has 4 choices with exactly one right; "sata" has 5 choices with 2–4 right and the prompt ends with "Select all that apply."; "tf" has choices exactly ["True", "False"].
+- "answer" lists the 0-based positions of the right choices. Spread the right answers across positions. Wrong choices are believable mix-ups (other key terms of this outcome make good ones).
+- "level" 1 = recall, 2 = understanding, 3 = a short scenario. "hint" nudges without giving it away. "explain" says why the right answer is right and why the most tempting wrong one is wrong, in 1–3 sentences.
+- "term" is the id of the key term the question is mainly about, or "".
+- Keep the JSON valid and escape quotes inside strings.
+""".trim()
+
     /** Rapid-review cards: each learning outcome's answer as a few very simple steps. */
     fun outcomeStepsSystem(): String = """
 You turn textbook learning outcomes into rapid exam-review cards for ${Prefs.current.audience}. Each card answers its learning outcome in a few very simple steps, so the student can review a whole chapter in minutes without reading it again.

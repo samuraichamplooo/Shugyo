@@ -271,8 +271,8 @@ fun LessonScreen(deckId: String, index: Int) {
     val terms = remember(deck, o) { deck.termsFor(o) }
     val tables = remember(deck, o) { deck.tablesFor(o) }
     val figures = remember(deck, o) { deck.figuresFor(o) }
-    val questions = remember(deck, o) { deck.questionsFor(o).sortedBy { it.level }.take(3) }
-    val states = remember(o.id) { questions.associate { it.id to QState() } }
+    val questions = remember(deck, o) { dev.shugyo.data.LessonQs.pick(deck, o, o.lesson.size) }
+    val states = remember(o.id, questions) { questions.associate { it.id to QState() } }
     var right by remember(o.id) { mutableIntStateOf(0) }
     var answered by remember(o.id) { mutableIntStateOf(0) }
     val learned = o.id in p.learned

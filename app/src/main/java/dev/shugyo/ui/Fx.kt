@@ -100,7 +100,8 @@ fun moodFor(r: Route): Mood = when (r) {
  */
 @Composable
 fun Backdrop(route: Route) {
-    val mood = moodFor(route)
+    val mood = moodNow(route)
+    val look = lookNow(route)
     val main by animateColorAsState(mood.main, tween(700), label = "main")
     val second by animateColorAsState(mood.second, tween(700), label = "second")
     val lively = Motion.lively
@@ -127,6 +128,12 @@ fun Backdrop(route: Route) {
             glow(main, 0.08f, Offset(w * (0.55f + 0.2f * sin(t * 0.03f)), h * 1.02f), w * 0.7f)
             if (lively) for (m in motes) m.draw(this, t, main, second)
         }
+        // A lesson page's own pattern, crossfading as the pages turn.
+        AnimatedContent(
+            targetState = look,
+            transitionSpec = { fadeIn(tween(600)) togetherWith fadeOut(tween(350)) },
+            label = "pattern",
+        ) { l -> if (l != null) PatternLayer(l.pattern, l.mood.main) else Box(Modifier.fillMaxSize()) }
         AnimatedContent(
             targetState = mood.glyph,
             transitionSpec = { fadeIn(tween(700)) togetherWith fadeOut(tween(400)) },

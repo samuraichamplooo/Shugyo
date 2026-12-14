@@ -116,8 +116,16 @@ fun LessonPlayer(deckId: String, index: Int) {
     val terms = remember(deck, o) { deck.termsFor(o) }
     val sensei = remember(deck.id, o.id) { Creatures.sensei(deck, o) }
     var wrong by remember(o.id) { mutableIntStateOf(0) }
-    val questions = remember(deck, o) { deck.questionsFor(o).sortedBy { it.level }.take(3) }
-    val pages = remember(deck, o) {
+    // Every key term and step tested: 7–10 rounds for a full lesson, fewer for a short one. The AI writes
+    // more while you read if there aren't enough; the list is fixed once the spar starts.
+    var frozen by remember(o.id) { mutableStateOf<List<dev.shugyo.data.Question>?>(null) }
+    val live = remember(deck, o, beats.size) { dev.shugyo.data.LessonQs.pick(deck, o, beats.size) }
+    val questions = frozen ?: live
+    LaunchedEffect(deck.id, o.id) {
+        dev.shugyo.build.LessonTopUp.ensure(deck.id, listOfNotNull(o.id, deck.objectives.getOrNull(index + 1)?.id))
+    }
+    val writing = dev.shugyo.build.LessonTopUp.busy.collectAsState().value.contains(o.id)
+    val pages = remember(questions, beats.size, terms.isEmpty(), o.answer.isBlank()) {
         buildList<Page> {
             add(Page.Intro)
             beats.indices.forEach { add(Page.Step(it)) }
@@ -130,15 +138,27 @@ fun LessonPlayer(deckId: String, index: Int) {
     }
     // Starting the spar over (after a knockout) gives it a fresh attempt: new questions states, a fresh bout.
     var attempt by remember(o.id) { mutableIntStateOf(0) }
-    val states = remember(o.id, attempt) { questions.associate { it.id to QState() } }
+    val states = remember(o.id, attempt, questions) { questions.associate { it.id to QState() } }
     var page by remember(o.id) { mutableIntStateOf(0) }
     var right by remember(o.id, attempt) { mutableIntStateOf(0) }
     var answered by remember(o.id, attempt) { mutableIntStateOf(0) }
     var explaining by remember(o.id) { mutableStateOf<Beat?>(null) }
     val current = pages[page.coerceIn(0, pages.size - 1)]
+    LaunchedEffect(current) {
+        if (frozen == null && (current == Page.Teach || current is Page.Check)) frozen = questions
+    }
+    // Each page its own look (colors, kanji, pattern); the spar's rounds share one, and each lesson starts
+    // somewhere else in the cycle.
+    val lookKey = "${deck.id}:$index"
+    val look = run {
+        val pos = if (current is Page.Check) pages.indexOfFirst { it is Page.Check } else page.coerceIn(0, pages.size - 1)
+        (index * 3 + pos) % lessonLooks.size
+    }
+    LaunchedEffect(look, lookKey) { PageLook.set(lookKey, look) }
+    androidx.compose.runtime.DisposableEffect(lookKey) { onDispose { PageLook.clear(lookKey) } }
     val passed = questions.isEmpty() || right * 3 >= questions.size * 2
     // The checks are a sparring match: the Sensei's HP is the checks, yours the misses you can make and still pass.
-    val bout = remember(deck.id, o.id, attempt) {
+    val bout = remember(deck.id, o.id, attempt, questions.size) {
         val need = (questions.size * 2 + 2) / 3
         Bout(
             if (Creatures.hasPartner()) Creatures.partner() else null, sensei, 2, deck.outcomeLabel(o).ifEmpty { "Sensei" },
@@ -187,7 +207,7 @@ fun LessonPlayer(deckId: String, index: Int) {
         ) {
             pages.indices.forEach { i ->
                 val c by androidx.compose.animation.animateColorAsState(
-                    if (i <= page) LearnColor else CardHigh, tween(250), label = "segment",
+                    if (i <= page) LocalMood.current.main else CardHigh, tween(250), label = "segment",
                 )
                 Box(
                     Modifier
@@ -235,7 +255,13 @@ fun LessonPlayer(deckId: String, index: Int) {
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 when (val pg = pages[shown.coerceIn(0, pages.size - 1)]) {
-                    Page.Intro -> Intro(o, deck.outcomeLabel(o), sensei, beats.size, questions.size)
+                    Page.Intro -> {
+                        Intro(o, deck.outcomeLabel(o), sensei, beats.size, questions.size)
+                        if (writing && frozen == null) Text(
+                            "✍️ Writing more questions so every key term and step gets tested…",
+                            color = Faint, fontSize = 12.sp,
+                        )
+                    }
                     Page.Answer -> OutcomeAnswer(o, deck.outcomeLabel(o))
                     Page.Teach -> TeachCard(deck, o, bout)
                     is Page.Step -> StepCard(deck, sensei, beats[pg.i], pg.i, beats.size) { explaining = beats[pg.i] }
@@ -423,14 +449,14 @@ private fun OutcomeAnswer(o: Objective, label: String) {
 @Composable
 private fun StepCard(deck: Deck, sensei: Species, beat: Beat, i: Int, of: Int, onExplain: () -> Unit) {
     var zoom by remember(beat) { mutableStateOf(false) }
-    var openTerm by remember(beat) { mutableStateOf<Term?>(null) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         CreatureView(sensei, Modifier.size(52.dp))
         Spacer(Modifier.width(8.dp))
         Text("${sensei.name} · lesson ${i + 1} of $of", style = Label)
     }
     Text(beat.title, color = Paper, fontFamily = Mincho, fontWeight = FontWeight.Bold, fontSize = 24.sp, lineHeight = 31.sp)
-    RichText(beat.text, color = Paper, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 19.sp, lineHeight = 29.sp))
+    // Key terms in their colors, tappable, each with a flip card of the book's meaning right below.
+    TermText(deck, beat.text, beat.terms, Paper, MaterialTheme.typography.bodyLarge.copy(fontSize = 19.sp, lineHeight = 29.sp))
     deck.table(beat.table)?.let { t ->
         TableView(t)
         if (t.explain.isNotBlank() && t.explain != beat.text) Detail("🔍 How to read it", t.explain, LearnColor)
@@ -466,29 +492,6 @@ private fun StepCard(deck: Deck, sensei: Species, beat: Beat, i: Int, of: Int, o
             Coach.figure(deck.id, fig.file, fig.caption)
         }
         if (zoom) ZoomImage(file) { zoom = false }
-    }
-    val terms = beat.terms.mapNotNull { deck.term(it) }
-    if (terms.isNotEmpty()) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            terms.forEach { t ->
-                val on = openTerm?.id == t.id
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(if (on) Gold else Gold.copy(alpha = 0.15f))
-                        .clickable { openTerm = if (on) null else t }
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                ) { Text(t.term, color = if (on) Ink else Gold, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
-            }
-        }
-        openTerm?.let { t ->
-            InkCard(Modifier.fillMaxWidth(), color = CardHigh) {
-                Text(t.term, color = termColor(t.term), fontWeight = FontWeight.Bold)
-                if (t.definition.isNotBlank()) Detail("📖 Book definition", t.definition, Soft)
-                if (t.simple.isNotBlank()) Detail("🗣 In plain words", t.simple, LearnColor)
-                if (t.mnemonic.isNotBlank()) Detail("🧠 Memory trick", t.mnemonic, Gold)
-            }
-        }
     }
     Spacer(Modifier.height(4.dp))
     GhostButton("🤔 Still fuzzy? Explain it another way", onExplain, Modifier.fillMaxWidth(), color = LearnColor)
