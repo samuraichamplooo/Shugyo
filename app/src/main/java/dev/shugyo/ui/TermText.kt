@@ -150,3 +150,116 @@ private fun FlipTerm(n: TermNote, flipped: Boolean, onFlip: () -> Unit) {
         }
     }
 }
+
+// ================================================================ tappable key terms anywhere
+
+/** A key word that was tapped: one of the set's key terms, or a bold word to look up in the book. */
+data class Tapped(val name: String, val term: dev.shugyo.data.Term?)
+
+/**
+ * Text with its key words colored and tappable (key terms by any name, and **bold** words); [onTap] says
+ * which. Taps elsewhere on the text pass through to whatever is underneath (a card that flips, say).
+ */
+@Composable
+fun LinkedText(
+    deck: Deck,
+    text: String,
+    color: Color,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    preferred: List<String> = emptyList(),
+    onTap: (Tapped) -> Unit,
+) {
+    val found = remember(deck.id, deck.terms, text, preferred) { TermSpots.find(text, deck, preferred) }
+    val light = onLight(color)
+    val tap = androidx.compose.runtime.rememberUpdatedState(onTap)
+    val shown = remember(found, light) {
+        val spots = found.spots.associateBy { it.key }
+        buildAnnotatedString {
+            for (p in found.pieces) {
+                val key = p.key
+                if (key == null) {
+                    append(p.text)
+                    continue
+                }
+                val c = termColor(p.name, light)
+                val spot = spots[key]
+                withLink(
+                    LinkAnnotation.Clickable(
+                        key,
+                        TextLinkStyles(SpanStyle(color = c, fontWeight = FontWeight.Bold, textDecoration = TextDecoration.Underline)),
+                    ) { tap.value(Tapped(spot?.term?.term ?: p.text, spot?.term)) },
+                ) { append(p.text) }
+            }
+        }
+    }
+    Text(shown, color = color, style = style, modifier = modifier)
+}
+
+/** A row of an objective's key terms as small colored chips; tap one to see what it means. */
+@Composable
+fun TermChips(terms: List<dev.shugyo.data.Term>, onTap: (Tapped) -> Unit) {
+    if (terms.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("🔑 KEY TERMS · TAP TO REVIEW", style = Label)
+        androidx.compose.foundation.layout.FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            terms.forEach { t ->
+                val c = termColor(t.term)
+                Text(
+                    t.term, color = c, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(CardHigh)
+                        .border(1.dp, c.copy(alpha = 0.45f), RoundedCornerShape(50))
+                        .clickable { onTap(Tapped(t.term, t)) }
+                        .padding(horizontal = 11.dp, vertical = 6.dp),
+                )
+            }
+        }
+    }
+}
+
+/** What a tapped key word means: the book's definition (or its reading), the memory trick and an example. */
+@Composable
+fun TermDialog(deck: Deck, tap: Tapped, onClose: () -> Unit) {
+    val t = tap.term
+    // (searched yet, what the reading says)
+    val search by produceState<Pair<Boolean, BookMeaning.Meaning?>>(false to null, deck.id, tap.name) {
+        value = if (t == null || t.definition.isBlank()) true to withContext(Dispatchers.IO) { BookMeaning.find(deck, tap.name) } else true to null
+    }
+    val looked = search.second
+    val meaning = t?.definition?.takeIf { it.isNotBlank() } ?: looked?.text
+    val c = termColor(tap.name)
+    androidx.compose.ui.window.Dialog(onDismissRequest = onClose) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(Card)
+                .border(1.5.dp, c.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
+                .clickable(onClick = onClose)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(tap.name, color = c, fontWeight = FontWeight.Bold, fontSize = 22.sp)
+            Text(
+                meaning ?: if (search.first) "No definition for this one in your reading or notes." else "Looking it up in your reading…",
+                color = if (meaning != null) Paper else Faint, fontSize = 17.sp, lineHeight = 24.sp,
+            )
+            Text(
+                when {
+                    t?.definition?.isNotBlank() == true -> "📖 Book definition"
+                    looked?.fromReading == true -> "📖 From your reading"
+                    looked != null -> "📖 From your notes"
+                    else -> ""
+                },
+                color = Faint, fontSize = 11.sp,
+            )
+            if (t != null && t.mnemonic.isNotBlank()) Text("🧠 " + t.mnemonic, color = Gold, fontSize = 14.sp, lineHeight = 19.sp)
+            if (t != null && t.example.isNotBlank()) Text("💡 " + t.example, color = LearnColor, fontSize = 14.sp, lineHeight = 19.sp)
+            Text("tap to close", color = Faint, fontSize = 12.sp, modifier = Modifier.align(Alignment.End))
+        }
+    }
+}

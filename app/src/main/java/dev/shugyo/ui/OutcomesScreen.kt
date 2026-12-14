@@ -6,6 +6,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -123,6 +128,11 @@ fun OutcomesScreen(deckId: String) {
     val errors = remember { mutableStateMapOf<String, String>() }
     var retry by remember { mutableStateOf(0) }
     val sets = decks.filter { it.id in chosen }
+    // Full screen: one card at a time, ← and → between them (✕ or back for the list).
+    var full by remember { mutableStateOf(false) }
+    var at by remember { mutableIntStateOf(0) }
+    androidx.activity.compose.BackHandler(enabled = full) { full = false }
+    val flat = remember(sets) { sets.flatMap { d -> d.objectives.map { d to it } } }
 
     // The simple steps are made once per set, as soon as you open it here.
     LaunchedEffect(chosen, retry) {
@@ -142,6 +152,53 @@ fun OutcomesScreen(deckId: String) {
             }
             making.remove(id)
         }
+    }
+
+    if (full && flat.isNotEmpty()) {
+        val i = at.coerceIn(0, flat.size - 1)
+        val (d, o) = flat[i]
+        val key = "${d.id}:${o.id}"
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "✕", color = Paper, fontSize = 20.sp,
+                    modifier = Modifier.clip(CircleShape).clickable { full = false }.padding(horizontal = 14.dp, vertical = 8.dp),
+                )
+                Text(
+                    "${i + 1} of ${flat.size} · ${d.title.substringBefore(':')} ${o.section.substringBefore(' ')}",
+                    style = Label, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50)).background(CardHigh)) {
+                Box(Modifier.fillMaxWidth((i + 1f) / flat.size).height(4.dp).clip(RoundedCornerShape(50)).background(LearnColor))
+            }
+            FlowRow(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Chip("📖 Read", mode == 0) { mode = 0 }
+                Chip("🙈 Quiz me", mode == 1) { mode = 1; revealed.clear() }
+                Chip("✍️ Fill", mode == 2) { mode = 2 }
+            }
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f)) {
+                val tall = maxHeight - 32.dp
+                Column(Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(16.dp)) {
+                    androidx.compose.runtime.key(key, mode) {
+                        if (mode == 2) OutcomeBlanksCard(d, o, "$round:$key", tall) { first -> perfect[key] = first }
+                        else OutcomeCard(d, o, hidden = mode == 1 && revealed[key] != true, minHeight = tall) { revealed[key] = true }
+                    }
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().background(Card).navigationBarsPadding().padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                GhostButton("← Back", { if (i > 0) at = i - 1 }, Modifier.weight(1f), enabled = i > 0)
+                BigButton(
+                    if (i < flat.size - 1) "Next →" else "Done ✓",
+                    { if (i < flat.size - 1) at = i + 1 else full = false },
+                    Modifier.weight(1.6f), color = LearnColor, textColor = Ink,
+                )
+            }
+        }
+        return
     }
 
     Screen("Outcome cards", subtitle = "Rapid review") {
@@ -182,6 +239,11 @@ fun OutcomesScreen(deckId: String) {
                             revealed.clear()
                         }
                         Chip("✍️ Fill the blanks", mode == 2) { mode = 2 }
+                        Text(
+                            "⛶ Full screen", color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clip(RoundedCornerShape(50)).background(Gold).clickable { full = true }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
@@ -251,11 +313,14 @@ fun OutcomesScreen(deckId: String) {
 }
 
 @Composable
-private fun OutcomeCard(d: Deck, o: Objective, hidden: Boolean, onReveal: () -> Unit) {
-    InkCard(Modifier.fillMaxWidth(), onClick = if (hidden) onReveal else null) {
+private fun OutcomeCard(d: Deck, o: Objective, hidden: Boolean, minHeight: androidx.compose.ui.unit.Dp = 0.dp, onReveal: () -> Unit) {
+    var tapped by remember { mutableStateOf<Tapped?>(null) }
+    tapped?.let { TermDialog(d, it) { tapped = null } }
+    InkCard(Modifier.fillMaxWidth().heightIn(min = minHeight), onClick = if (hidden) onReveal else null) {
         val label = d.outcomeLabel(o)
         if (label.isNotBlank()) Text(label, style = Label)
-        Text(o.text, color = Paper, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 21.sp)
+        if (hidden) Text(o.text, color = Paper, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 21.sp)
+        else LinkedText(d, o.text, Paper, MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 21.sp)) { tapped = it }
         Spacer(Modifier.height(8.dp))
         if (hidden) {
             Text("👆 Answer it in your head, then tap to check", color = Gold, fontSize = 13.sp)
@@ -277,23 +342,16 @@ private fun OutcomeCard(d: Deck, o: Objective, hidden: Boolean, onReveal: () -> 
                     contentAlignment = Alignment.Center,
                 ) { Text(if (last) "★" else "${i + 1}", color = Ink, fontWeight = FontWeight.Black, fontSize = 12.sp) }
                 Spacer(Modifier.width(10.dp))
-                RichText(s, color = if (last) Gold else Paper, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                LinkedText(
+                    d, s, if (last) Gold else Paper, MaterialTheme.typography.bodyMedium, Modifier.weight(1f),
+                    preferred = d.termsFor(o).map { it.id },
+                ) { tapped = it }
             }
         }
-        val terms = d.termsFor(o).take(6)
+        val terms = remember(d, o) { dev.shugyo.data.Cram.pertinent(d, o) }
         if (terms.isNotEmpty()) {
             Spacer(Modifier.height(6.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                terms.forEach { t ->
-                    Text(
-                        t.term, color = termColor(t.term), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(CardHigh)
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
-                }
-            }
+            TermChips(terms) { tapped = it }
         }
     }
 }
@@ -304,9 +362,11 @@ private fun OutcomeCard(d: Deck, o: Objective, hidden: Boolean, onReveal: () -> 
  * [onDone] hears whether every blank was right on the first check.
  */
 @Composable
-internal fun OutcomeBlanksCard(d: Deck, o: Objective, key: String, onDone: (Boolean) -> Unit) {
+internal fun OutcomeBlanksCard(d: Deck, o: Objective, key: String, minHeight: androidx.compose.ui.unit.Dp = 0.dp, onDone: (Boolean) -> Unit) {
     val pz = remember(key, o.steps) { Cloze.forOutcome(d, o, o.steps.ifEmpty { fallbackSteps(o) }) }
-    InkCard(Modifier.fillMaxWidth()) {
+    var tapped by remember { mutableStateOf<Tapped?>(null) }
+    tapped?.let { TermDialog(d, it) { tapped = null } }
+    InkCard(Modifier.fillMaxWidth().heightIn(min = minHeight)) {
         val label = d.outcomeLabel(o)
         if (label.isNotBlank()) Text(label, style = Label)
         Text(o.text, color = Paper, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 21.sp)
@@ -447,6 +507,9 @@ internal fun OutcomeBlanksCard(d: Deck, o: Objective, key: String, onDone: (Bool
                 },
                 color = if (shown) Gold else Good, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             )
+            // Now that it's done: review its key terms.
+            Spacer(Modifier.height(8.dp))
+            TermChips(remember(d, o) { dev.shugyo.data.Cram.pertinent(d, o) }) { tapped = it }
         }
     }
 }

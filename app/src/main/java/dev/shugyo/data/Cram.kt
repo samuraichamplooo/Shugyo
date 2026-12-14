@@ -35,6 +35,7 @@ object Cram {
         for (d in decks) {
             val pairs = if (mixes) pairs(d) else emptyList()
             val usedPair = HashSet<String>()
+            val everShown = HashSet<String>()
             val bySection = d.objectives.groupBy { it.section }
             for ((section, objs) in bySection) {
                 val part = ArrayList<Card>()
@@ -45,7 +46,8 @@ object Cram {
                 for (o in objs) {
                     val covered = if (essentials && outcomes) covered(d, o) else emptySet()
                     if (outcomes) part.add(OutcomeCard("o:${d.id}:${o.id}", d, section, o, blanks = essentials && covered.isNotEmpty()))
-                    val ts = d.termsFor(o).filter { it.definition.isNotBlank() && it.id !in covered && shown.add(it.id) }
+                    val ts = pertinent(d, o).filter { it.definition.isNotBlank() && it.id !in covered && it.id !in everShown && shown.add(it.id) }
+                    everShown.addAll(ts.map { it.id })
                     if (terms) ts.forEach { part.add(TermCard("t:${d.id}:${it.id}", d, section, it)) }
                     if (mixes) {
                         val ids = ts.map { it.id }.toSet()
@@ -72,8 +74,24 @@ object Cram {
                 }
                 out.addAll(part)
             }
+            // Key terms no objective links to or names: still in the pile, at the end of the chapter.
+            if (terms) d.terms.filter { it.definition.isNotBlank() && it.id !in everShown }.forEach { t ->
+                everShown.add(t.id)
+                out.add(TermCard("t:${d.id}:${t.id}", d, "More key terms", t))
+            }
         }
         return if (shuffle) out.shuffled(Random(seed)) else out
+    }
+
+    /**
+     * An objective's key terms: the ones it's linked to, then any other key term its wording, answer or steps
+     * name (in the order they come up).
+     */
+    fun pertinent(d: Deck, o: Objective): List<Term> {
+        val linked = d.termsFor(o)
+        val text = listOf(o.text, o.answer, stepsOf(o).joinToString(" \n ")).joinToString(" \n ")
+        val named = TermSpots.find(text, d, linked.map { it.id }).spots.mapNotNull { it.term }
+        return (linked + named).distinctBy { it.id }
     }
 
     /** An objective's steps (or its answer cut into steps when it has none yet). */

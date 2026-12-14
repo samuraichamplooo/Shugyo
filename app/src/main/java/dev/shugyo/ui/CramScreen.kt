@@ -99,6 +99,9 @@ fun CramScreen(deckId: String) {
     var seen by remember(all) { mutableIntStateOf(0) }
     val qstate = remember(all, seen) { QState() }
     var result by remember(all, seen) { mutableStateOf<Boolean?>(null) }
+    // A key term tapped on a card, and its set (to show what it means).
+    var tapped by remember { mutableStateOf<Pair<dev.shugyo.data.Deck, Tapped>?>(null) }
+    tapped?.let { (d, t) -> TermDialog(d, t) { tapped = null } }
     var done by remember(all) { mutableIntStateOf(0) }
 
     // Full screen: just the card and the buttons (back or ✕ brings the options back).
@@ -224,7 +227,7 @@ fun CramScreen(deckId: String) {
                     result = ok
                 }
             } else {
-                CramCardView(card, flipped, if (full) tall else 260.dp) { flipped = !flipped }
+                CramCardView(card, flipped, if (full) tall else 260.dp, { t -> tapped = card.deck to t }) { flipped = !flipped }
             }
         }
 
@@ -284,7 +287,7 @@ fun CramScreen(deckId: String) {
 
 /** The card: a question on the front, the answer on the back (tap to flip). */
 @Composable
-private fun CramCardView(card: Cram.Card, flipped: Boolean, minHeight: androidx.compose.ui.unit.Dp, onFlip: () -> Unit) {
+private fun CramCardView(card: Cram.Card, flipped: Boolean, minHeight: androidx.compose.ui.unit.Dp, onTap: (Tapped) -> Unit, onFlip: () -> Unit) {
     val turn by animateFloatAsState(if (flipped) 180f else 0f, tween(320), label = "flip")
     val back = turn > 90f
     val accent = when (card) {
@@ -334,11 +337,15 @@ private fun CramCardView(card: Cram.Card, flipped: Boolean, minHeight: androidx.
                 }
                 is Cram.OutcomeCard -> if (!back) {
                     Text("🎯 Learning outcome", color = LearnColor, fontWeight = FontWeight.Bold)
-                    Text(card.o.text, color = Paper, fontSize = 21.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold)
+                    LinkedText(
+                        card.deck, card.o.text, Paper,
+                        MaterialTheme.typography.bodyLarge.copy(fontSize = 21.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold),
+                        onTap = onTap,
+                    )
                     Spacer(Modifier.height(6.dp))
-                    Text("Answer it in your head (or out loud). Then flip.", color = Faint, fontSize = 14.sp)
+                    Text("Answer it in your head (or out loud). Then flip. Tap a colored word to see what it means.", color = Faint, fontSize = 14.sp)
                 } else {
-                    Text(card.o.text, color = Faint, fontSize = 14.sp, lineHeight = 19.sp)
+                    LinkedText(card.deck, card.o.text, Faint, MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 19.sp), onTap = onTap)
                     val steps = card.o.steps.ifEmpty { fallbackSteps(card.o) }
                     steps.forEachIndexed { i, s ->
                         Row(verticalAlignment = Alignment.Top) {
@@ -347,10 +354,15 @@ private fun CramCardView(card: Cram.Card, flipped: Boolean, minHeight: androidx.
                                 contentAlignment = Alignment.Center,
                             ) { Text("${i + 1}", color = LearnColor, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                             Spacer(Modifier.width(10.dp))
-                            RichText(s, color = Paper, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, lineHeight = 23.sp))
+                            LinkedText(
+                                card.deck, s, Paper, MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, lineHeight = 23.sp),
+                                preferred = card.deck.termsFor(card.o).map { it.id }, onTap = onTap,
+                            )
                         }
                     }
                     if (steps.isEmpty()) Text("(No answer saved for this one yet.)", color = Faint)
+                    Spacer(Modifier.height(2.dp))
+                    TermChips(remember(card.id) { Cram.pertinent(card.deck, card.o) }, onTap)
                 }
                 is Cram.QCard -> Text(card.q.prompt, color = Paper)
             }
