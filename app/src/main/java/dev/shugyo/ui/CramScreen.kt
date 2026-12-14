@@ -74,7 +74,11 @@ fun CramScreen(deckId: String) {
     fun others(n: Int) = listOf(terms, mixes, outcomes, questions).count { it } - n
     var shuffle by remember { mutableStateOf(false) }
     // How to answer, like Quizlet: flip, multiple choice, or write it. Choice can ask for the term or the meaning.
-    var mode by remember { mutableIntStateOf(0) }
+    // Any mix of 0 flip, 1 choice, 2 write: the cards take turns among the ones on.
+    var modes by remember { mutableStateOf(setOf(0)) }
+    fun toggleMode(m: Int) {
+        modes = if (m in modes) (modes - m).ifEmpty { modes } else modes + m
+    }
     var answerWith by remember { mutableIntStateOf(0) }
     var round by remember { mutableIntStateOf(0) }
     var onlyMissed by remember { mutableStateOf<Set<String>?>(null) }
@@ -133,10 +137,11 @@ fun CramScreen(deckId: String) {
                 Chip("🔀 Shuffle", shuffle) { shuffle = !shuffle }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Chip("↻ Flip", mode == 0) { mode = 0; seen++ }
-                Chip("🔘 Choice", mode == 1) { mode = 1; seen++ }
-                Chip("⌨️ Write", mode == 2) { mode = 2; seen++ }
-                if (mode == 1) {
+                Chip("↻ Flip", 0 in modes) { toggleMode(0); seen++ }
+                Chip("🔘 Choice", 1 in modes) { toggleMode(1); seen++ }
+                Chip("⌨️ Write", 2 in modes) { toggleMode(2); seen++ }
+                Chip("🎲 All", modes.size == 3) { modes = if (modes.size == 3) setOf(0) else setOf(0, 1, 2); seen++ }
+                if (1 in modes) {
                     Chip("Answer: term", answerWith == 0) { answerWith = 0; seen++ }
                     Chip("Answer: meaning", answerWith == 1) { answerWith = 1; seen++ }
                 }
@@ -158,6 +163,8 @@ fun CramScreen(deckId: String) {
         }
 
         val card = pile.firstOrNull()
+        // This card's way of answering: the modes that are on, in turn (cards that can't be asked that way flip).
+        val mode = modes.sorted().let { list -> list[seen.mod(list.size)] }
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f)) {
         val tall = maxHeight - 32.dp
         Column(
