@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -84,8 +86,29 @@ fun CramScreen(deckId: String) {
     val qstate = remember(all, seen) { QState() }
     var done by remember(all) { mutableIntStateOf(0) }
 
-    Screen("Cram", subtitle = "Fast recall across chapters") {
-        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Full screen: just the card and the buttons (back or ✕ brings the options back).
+    var full by remember { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(enabled = full) { full = false }
+
+    val body: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
+        if (full) {
+            val total = all.size.coerceAtLeast(1)
+            Row(
+                Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "✕", color = Paper, fontSize = 20.sp,
+                    modifier = Modifier.clip(CircleShape).clickable { full = false }.padding(horizontal = 14.dp, vertical = 8.dp),
+                )
+                Text("${pile.size} left · $done known", style = Label, modifier = Modifier.weight(1f))
+                if (missed.isNotEmpty()) Text("${missed.size} to review", color = Bad, fontSize = 12.sp)
+            }
+            Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50)).background(CardHigh)) {
+                Box(Modifier.fillMaxWidth(done.toFloat() / total).height(4.dp).clip(RoundedCornerShape(50)).background(Good))
+            }
+        }
+        if (!full) Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (decks.size > 1) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     decks.sortedBy { it.created }.forEach { d ->
@@ -108,7 +131,12 @@ fun CramScreen(deckId: String) {
             val total = all.size.coerceAtLeast(1)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("${pile.size} left · $done known", style = Label, modifier = Modifier.weight(1f))
-                if (missed.isNotEmpty()) Text("${missed.size} to review", color = Bad, fontSize = 12.sp)
+                if (missed.isNotEmpty()) Text("${missed.size} to review  ", color = Bad, fontSize = 12.sp)
+                Text(
+                    "⛶ Full screen", color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(Gold).clickable { full = true }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                )
             }
             Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(50)).background(CardHigh)) {
                 Box(Modifier.fillMaxWidth(done.toFloat() / total).height(5.dp).clip(RoundedCornerShape(50)).background(Good))
@@ -116,9 +144,11 @@ fun CramScreen(deckId: String) {
         }
 
         val card = pile.firstOrNull()
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f)) {
+        val tall = maxHeight - 32.dp
         Column(
             Modifier
-                .weight(1f)
+                .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -145,8 +175,10 @@ fun CramScreen(deckId: String) {
                 Text("❓ $where", style = Label)
                 QuestionCard(card.q, qstate) { ok -> Stats.award(if (ok) 3 else 1) }
             } else {
-                CramCardView(card, flipped) { flipped = !flipped }
+                CramCardView(card, flipped, if (full) tall else 260.dp) { flipped = !flipped }
             }
+        }
+
         }
 
         // Grade it.
@@ -193,11 +225,16 @@ fun CramScreen(deckId: String) {
             }
         }
     }
+    if (full) {
+        Column(Modifier.fillMaxSize().statusBarsPadding()) { body() }
+    } else {
+        Screen("Cram", subtitle = "Fast recall across chapters") { body() }
+    }
 }
 
 /** The card: a question on the front, the answer on the back (tap to flip). */
 @Composable
-private fun CramCardView(card: Cram.Card, flipped: Boolean, onFlip: () -> Unit) {
+private fun CramCardView(card: Cram.Card, flipped: Boolean, minHeight: androidx.compose.ui.unit.Dp, onFlip: () -> Unit) {
     val turn by animateFloatAsState(if (flipped) 180f else 0f, tween(320), label = "flip")
     val back = turn > 90f
     val accent = when (card) {
@@ -210,7 +247,7 @@ private fun CramCardView(card: Cram.Card, flipped: Boolean, onFlip: () -> Unit) 
     Box(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 260.dp)
+            .heightIn(min = minHeight)
             .graphicsLayer {
                 rotationY = turn
                 cameraDistance = 16f * density
