@@ -137,8 +137,12 @@ fun CramScreen(deckId: String) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 // About 20 seconds a card.
                 Chip("📚 Full · ${sizes.first} · ~${(sizes.first + 2) / 3} min", !essentials) { onlyMissed = null; essentials = false }
-                Chip("⚡ Essentials · ${sizes.second} · ~${(sizes.second + 2) / 3} min", essentials) { onlyMissed = null; essentials = true }
+                Chip("⚡ Essentials · ${sizes.second} · ~${(sizes.second + 1) / 2} min", essentials) { onlyMissed = null; essentials = true }
             }
+            if (essentials) Text(
+                "Every objective and every key term, in fewer cards: each objective is a fill-in-the-blanks that blanks its own key terms; terms it doesn't cover get their own card.",
+                color = Faint, fontSize = 12.sp, lineHeight = 16.sp,
+            )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 // At least one kind stays on.
                 Chip("🃏 Terms", terms) { if (!terms || others(1) > 0) { onlyMissed = null; terms = !terms } }
@@ -389,7 +393,7 @@ private val blankable = HashMap<String, Boolean>()
 
 private fun askable(card: Cram.Card, mode: Int): Boolean = when (card) {
     // A learning objective becomes fill-in-the-blanks (its steps with the key words blanked).
-    is Cram.OutcomeCard -> mode != 0 && synchronized(blankable) {
+    is Cram.OutcomeCard -> (mode != 0 || card.blanks) && synchronized(blankable) {
         blankable.getOrPut(card.id + card.o.steps.size) {
             dev.shugyo.data.Cloze.forOutcome(card.deck, card.o, card.o.steps.ifEmpty { fallbackSteps(card.o) }) != null
         }
