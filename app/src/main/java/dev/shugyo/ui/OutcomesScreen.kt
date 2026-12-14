@@ -1,6 +1,8 @@
 package dev.shugyo.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +29,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.shugyo.ai.Ai
 import dev.shugyo.build.Prompts
+import dev.shugyo.data.Cloze
 import dev.shugyo.data.Deck
 import dev.shugyo.data.Objective
 import dev.shugyo.data.Store
@@ -108,8 +113,12 @@ private fun fallbackSteps(o: Objective): List<String> {
 fun OutcomesScreen(deckId: String) {
     val decks by Store.decks.collectAsState()
     var chosen by remember { mutableStateOf(if (deckId.isNotEmpty()) setOf(deckId) else decks.map { it.id }.toSet()) }
-    var hide by remember { mutableStateOf(false) }
+    // 0 read, 1 quiz me (steps hidden until tapped), 2 fill the blanks.
+    var mode by remember { mutableIntStateOf(0) }
+    var round by remember { mutableIntStateOf(0) }
     val revealed = remember { mutableStateMapOf<String, Boolean>() }
+    /** Fill the blanks: outcomes you got all right the first time. */
+    val perfect = remember { mutableStateMapOf<String, Boolean>() }
     val making = remember { mutableStateMapOf<String, Boolean>() }
     val errors = remember { mutableStateMapOf<String, String>() }
     var retry by remember { mutableStateOf(0) }
@@ -159,26 +168,43 @@ fun OutcomesScreen(deckId: String) {
                 }
             }
             item {
-                Row(
+                Column(
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .background(CardHigh)
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("🙈 Quiz me", color = Paper, fontWeight = FontWeight.SemiBold)
-                        Text("Hide the steps; tap a card when you've answered it in your head.", color = Faint, fontSize = 12.sp, lineHeight = 16.sp)
-                    }
-                    Switch(
-                        checked = hide,
-                        onCheckedChange = {
-                            hide = it
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Chip("📖 Read", mode == 0) { mode = 0 }
+                        Chip("🙈 Quiz me", mode == 1) {
+                            mode = 1
                             revealed.clear()
+                        }
+                        Chip("✍️ Fill the blanks", mode == 2) { mode = 2 }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        when (mode) {
+                            1 -> "The steps are hidden: answer each outcome in your head, then tap its card to check."
+                            2 -> "Only the essentials are blanked: each outcome's key terms and the words its steps mark as key. Tap a blank, then a word."
+                            else -> "Each outcome answered in a few simple steps."
                         },
-                        colors = SwitchDefaults.colors(checkedTrackColor = LearnColor),
+                        color = Faint, fontSize = 12.sp, lineHeight = 16.sp,
                     )
+                    if (mode == 2 && perfect.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("✨ ${perfect.count { it.value }} outcomes all right first try", color = Good, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            Text(
+                                "Start over", color = LearnColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clip(RoundedCornerShape(50)).clickable {
+                                    perfect.clear()
+                                    round++
+                                }.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
                 }
             }
             for (d in sets) {
@@ -211,7 +237,11 @@ fun OutcomesScreen(deckId: String) {
                     if (section.isNotBlank()) item(key = "sec:${d.id}:$section") { SectionLabel(section) }
                     items(list, key = { "o:${d.id}:${it.id}" }) { o ->
                         val key = "${d.id}:${o.id}"
-                        OutcomeCard(d, o, hidden = hide && revealed[key] != true) { revealed[key] = true }
+                        if (mode == 2) {
+                            OutcomeBlanksCard(d, o, "$round:$key") { first -> perfect[key] = first }
+                        } else {
+                            OutcomeCard(d, o, hidden = mode == 1 && revealed[key] != true) { revealed[key] = true }
+                        }
                     }
                 }
             }
@@ -264,6 +294,159 @@ private fun OutcomeCard(d: Deck, o: Objective, hidden: Boolean, onReveal: () -> 
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * Fill the blanks on an outcome card: its steps with only the essentials blanked, plus its key terms beside
+ * their meanings. Tap a blank, then a word from the bank; Check marks them; Show answers fills the rest.
+ * [onDone] hears whether every blank was right on the first check.
+ */
+@Composable
+private fun OutcomeBlanksCard(d: Deck, o: Objective, key: String, onDone: (Boolean) -> Unit) {
+    val pz = remember(key, o.steps) { Cloze.forOutcome(d, o, o.steps.ifEmpty { fallbackSteps(o) }) }
+    InkCard(Modifier.fillMaxWidth()) {
+        val label = d.outcomeLabel(o)
+        if (label.isNotBlank()) Text(label, style = Label)
+        Text(o.text, color = Paper, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 21.sp)
+        Spacer(Modifier.height(8.dp))
+        if (pz == null) {
+            Text("Not enough key terms here to blank. Read it once:", color = Faint, fontSize = 12.sp)
+            Spacer(Modifier.height(4.dp))
+            o.steps.ifEmpty { fallbackSteps(o) }.forEach { RichText("• $it", color = Paper, style = MaterialTheme.typography.bodyMedium) }
+            return@InkCard
+        }
+        val n = pz.answers.size
+        val filled = remember(key) { mutableStateListOf<String?>().apply { repeat(n) { add(null) } } }
+        // 0 not checked, 1 right (locked), 2 wrong.
+        val status = remember(key) { mutableStateListOf<Int>().apply { repeat(n) { add(0) } } }
+        var sel by remember(key) { mutableIntStateOf(0) }
+        var checks by remember(key) { mutableIntStateOf(0) }
+        var shown by remember(key) { mutableStateOf(false) }
+        val done = status.all { it == 1 } || shown
+        fun nextEmpty(from: Int): Int {
+            for (k in 0 until n) {
+                val i = (from + k) % n
+                if (filled[i] == null && status[i] != 1) return i
+            }
+            return -1
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            pz.items.forEach { item ->
+                when (item) {
+                    is Cloze.Item.Words -> when {
+                        item.text == "¶" -> Spacer(Modifier.fillMaxWidth())
+                        Regex("^\\d+\\.$").matches(item.text) -> Text(item.text, color = LearnColor, fontWeight = FontWeight.Black, fontSize = 15.sp, lineHeight = 24.sp)
+                        else -> Text(item.text, color = if (item.text == "Bottom" || item.text == "line:") Gold else Paper, fontSize = 15.sp, lineHeight = 24.sp)
+                    }
+                    is Cloze.Item.Gap -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        val i = item.index
+                        val st = status[i]
+                        val word = if (shown && st != 1) pz.answers[i] else filled[i]
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    when {
+                                        st == 1 -> GoodDeep
+                                        shown -> CardHigh
+                                        st == 2 -> BadDeep
+                                        else -> CardHigh
+                                    },
+                                )
+                                .border(
+                                    1.5.dp,
+                                    when {
+                                        st == 1 -> Good
+                                        shown -> Gold
+                                        st == 2 -> Bad
+                                        i == sel && word == null -> LearnColor
+                                        else -> Line
+                                    },
+                                    RoundedCornerShape(8.dp),
+                                )
+                                .clickable(enabled = st != 1 && !shown) {
+                                    if (filled[i] != null) {
+                                        filled[i] = null
+                                        status[i] = 0
+                                    }
+                                    sel = i
+                                }
+                                .widthIn(min = 56.dp)
+                                .padding(horizontal = 8.dp, vertical = 1.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                word ?: "?",
+                                color = when {
+                                    word == null -> Faint
+                                    st == 1 -> Good
+                                    shown -> Gold
+                                    st == 2 -> Bad
+                                    else -> termColor(word)
+                                },
+                                fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        if (item.after.isNotEmpty()) Text(item.after, color = Paper, fontSize = 15.sp, lineHeight = 24.sp)
+                    }
+                }
+            }
+        }
+        if (!done) {
+            Spacer(Modifier.height(10.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                pz.bank.forEach { w ->
+                    val used = filled.any { it != null && Cloze.norm(it) == Cloze.norm(w) }
+                    Text(
+                        w, color = if (used) Faint.copy(alpha = 0.5f) else Paper, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (used) CardHigh.copy(alpha = 0.4f) else CardHigh)
+                            .border(1.dp, if (used) Line.copy(alpha = 0.4f) else LearnColor.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                            .clickable(enabled = !used) {
+                                val target = if (sel in 0 until n && filled[sel] == null && status[sel] != 1) sel else nextEmpty(0)
+                                if (target >= 0) {
+                                    filled[target] = w
+                                    status[target] = 0
+                                    dev.shugyo.game.Sound.play(dev.shugyo.game.Sound.Fx.BLIP_ME, 0.5f)
+                                    sel = nextEmpty(target + 1)
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GhostButton("Show answers", {
+                    shown = true
+                    onDone(false)
+                }, Modifier.weight(1f))
+                BigButton("✓ Check", {
+                    checks++
+                    for (i in 0 until n) if (status[i] != 1 && filled[i] != null) status[i] = if (pz.isRight(i, filled[i])) 1 else 2
+                    val allRight = status.all { it == 1 }
+                    if (allRight) {
+                        dev.shugyo.game.Sound.play(dev.shugyo.game.Sound.Fx.RIGHT)
+                        onDone(checks == 1)
+                    } else if (status.any { it == 2 }) {
+                        dev.shugyo.game.Sound.play(dev.shugyo.game.Sound.Fx.WRONG, 0.6f)
+                    }
+                }, Modifier.weight(1.4f), color = LearnColor, textColor = Ink, enabled = filled.any { it != null })
+            }
+            if (status.any { it == 2 }) Text("Red ones are off: tap one and pick again.", color = Bad, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+        } else {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                when {
+                    shown -> "Answers shown in gold. Run it again later with Start over."
+                    checks == 1 -> "✨ All right, first try!"
+                    else -> "✓ All right now."
+                },
+                color = if (shown) Gold else Good, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            )
         }
     }
 }

@@ -47,6 +47,61 @@ object Cloze {
         )
     }
 
+    /**
+     * Rapid recall on an outcome card: its step-by-step answer with only the essentials blanked (the key
+     * terms, and the words each step marks in **bold**), plus a line per key term with the term blanked
+     * beside its plain meaning. Nothing else is ever blanked. Lines are split by "¶".
+     */
+    fun forOutcome(deck: Deck, o: Objective, steps: List<String>): Puzzle? {
+        val mine = deck.termsFor(o)
+        val bold = steps.flatMap { st -> Regex("\\*\\*(.+?)\\*\\*").findAll(st).map { it.groupValues[1].trim() }.toList() }
+            .filter { it.length in 2..40 && it.split(' ').size <= 5 }
+            .distinctBy { norm(it) }
+        // "Helper T cells" in a step is the key term "Helper T cell".
+        fun same(a: String, b: String) = norm(a).removeSuffix("s").removeSuffix("e") == norm(b).removeSuffix("s").removeSuffix("e")
+        val passage = steps.mapIndexed { i, st -> "${i + 1}. " + st.replace("**", "").replace(Regex("\\s+"), " ").trim() }.joinToString(" ¶ ")
+        // A key term in bold counts as that term (all its names, plural or not); other bold words stand alone.
+        val groups = mine.map { t -> forms(t) + bold.filter { b -> forms(t).any { same(it, b) } } } +
+            bold.filter { b -> mine.none { t -> forms(t).any { same(it, b) } } }.map { listOf(it) }
+        val core = if (passage.isBlank()) null else build(
+            passage = passage,
+            mine = groups,
+            others = emptyList(),
+            avoid = o.text,
+            context = "",
+            spare = { emptyList() },
+            seed = o.id.hashCode(),
+            max = (passage.split(' ').size / 7).coerceIn(2, 8),
+            fill = false,
+            trimLong = false,
+        )
+        val items = ArrayList<Item>(core?.items.orEmpty())
+        val answers = ArrayList<String>(core?.answers.orEmpty())
+        // The key terms the steps didn't already blank: "____ — what it means".
+        val avoidN = " ${norm(o.text)} "
+        for (t in mine) {
+            val name = Trials.mainName(t)
+            if (answers.any { a -> forms(t).any { same(it, a) } }) continue
+            if (forms(t).any { avoidN.contains(" ${norm(it)} ") }) continue
+            val def = t.simple.ifBlank { t.definition }.replace("**", "").replace(Regex("\\s+"), " ").trim()
+            if (def.isBlank() || forms(t).any { f -> " ${norm(def)} ".contains(" ${norm(f)} ") }) continue
+            val short = if (def.length <= 110) def else def.take(108).substringBeforeLast(' ') + "…"
+            if (items.isNotEmpty()) items.add(Item.Words("¶"))
+            items.add(Item.Words("🔑"))
+            items.add(Item.Gap(answers.size, ""))
+            answers.add(name)
+            ("— $short").split(' ').filter { it.isNotBlank() }.forEach { items.add(Item.Words(it)) }
+        }
+        if (answers.size < 2) return null
+        // A couple of look-alike terms from the same set as wrong choices.
+        val taken = answers.map { norm(it).removeSuffix("s") }.toMutableSet()
+        val others = deck.terms.filter { t -> mine.none { it.id == t.id } }.shuffled(Random(o.id.hashCode()))
+        val alike = (mine.flatMap { Trials.lookAlikes(it, deck.terms, o.section).take(2) } + others).map { Trials.mainName(it) }
+            .filter { it.length <= 40 && taken.add(norm(it).removeSuffix("s")) }
+            .take(if (answers.size >= 6) 2 else 3)
+        return Puzzle(items, answers, (answers + alike).shuffled(Random(o.id.hashCode())))
+    }
+
     /** A term's names: as written, without its bracketed abbreviation, and the abbreviation itself. */
     private fun forms(t: Term): List<String> {
         val main = Trials.mainName(t)
@@ -71,12 +126,18 @@ object Cloze {
         context: String,
         spare: (List<String>) -> List<String>,
         seed: Int,
+        /** Most blanks (default: one per ten words, 2–6). */
+        max: Int? = null,
+        /** Short of key terms, also blank words the lesson keeps coming back to. */
+        fill: Boolean = true,
+        /** Long passages are cut to about 100 words. */
+        trimLong: Boolean = true,
     ): Puzzle? {
         val avoidN = " ${norm(avoid)} "
         fun givenAway(s: String) = avoidN.contains(" ${norm(s)} ")
-        val text = trim(passage, (mine + others).flatten())
+        val text = if (trimLong) trim(passage, (mine + others).flatten()) else passage
         val words = text.split(' ').size
-        val max = (words / 10).coerceIn(2, 6)
+        val max = max ?: (words / 10).coerceIn(2, 6)
         val ranges = ArrayList<IntRange>()
         val answers = HashSet<String>()
 
@@ -119,7 +180,7 @@ object Cloze {
         terms(others)
 
         // Too few: the answer's words the lesson keeps coming back to.
-        if (ranges.size < minOf(3, max)) {
+        if (fill && ranges.size < minOf(3, max)) {
             val ctx = " ${norm(context)} "
             Regex("[A-Za-z][A-Za-z-]{5,}").findAll(text)
                 .map { it.value }
@@ -130,7 +191,7 @@ object Cloze {
                 .sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenByDescending { it.first.length })
                 .forEach { (w, _) -> if (ranges.size < minOf(3, max)) take(w) }
         }
-        if (ranges.size < 2) return null
+        if (ranges.size < (if (fill) 2 else 1)) return null
 
         ranges.sortBy { it.first }
         val items = ArrayList<Item>()
