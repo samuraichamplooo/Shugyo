@@ -73,6 +73,8 @@ fun CramScreen(deckId: String) {
     var questions by remember { mutableStateOf(true) }
     fun others(n: Int) = listOf(terms, mixes, outcomes, questions).count { it } - n
     var shuffle by remember { mutableStateOf(false) }
+    // The full chapter, or just the essentials (each objective with the terms it uses; a question a section).
+    var essentials by remember { mutableStateOf(false) }
     // How to answer, like Quizlet: flip, multiple choice, or write it. Choice can ask for the term or the meaning.
     // Any mix of 0 flip, 1 choice, 2 write: the cards take turns among the ones on.
     var modes by remember { mutableStateOf(setOf(0)) }
@@ -83,8 +85,12 @@ fun CramScreen(deckId: String) {
     var round by remember { mutableIntStateOf(0) }
     var onlyMissed by remember { mutableStateOf<Set<String>?>(null) }
     val sets = decks.filter { it.id in chosen }.sortedBy { it.created }
-    val all = remember(sets, terms, mixes, outcomes, questions, shuffle, round) {
-        Cram.build(sets, terms, mixes, outcomes, shuffle, round, questions).let { list -> onlyMissed?.let { m -> list.filter { it.id in m } } ?: list }
+    val sizes = remember(sets, terms, mixes, outcomes, questions) {
+        Cram.build(sets, terms, mixes, outcomes, false, 0, questions, false).size to
+            Cram.build(sets, terms, mixes, outcomes, false, 0, questions, true).size
+    }
+    val all = remember(sets, terms, mixes, outcomes, questions, shuffle, round, essentials) {
+        Cram.build(sets, terms, mixes, outcomes, shuffle, round, questions, essentials).let { list -> onlyMissed?.let { m -> list.filter { it.id in m } } ?: list }
     }
     val pile = remember(all) { mutableStateListOf<Cram.Card>().apply { addAll(all) } }
     val missed = remember(all) { mutableStateListOf<String>() }
@@ -127,6 +133,11 @@ fun CramScreen(deckId: String) {
                         }
                     }
                 }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                // About 20 seconds a card.
+                Chip("📚 Full · ${sizes.first} · ~${(sizes.first + 2) / 3} min", !essentials) { onlyMissed = null; essentials = false }
+                Chip("⚡ Essentials · ${sizes.second} · ~${(sizes.second + 2) / 3} min", essentials) { onlyMissed = null; essentials = true }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 // At least one kind stays on.

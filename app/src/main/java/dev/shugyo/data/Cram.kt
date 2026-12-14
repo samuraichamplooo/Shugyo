@@ -20,7 +20,15 @@ object Cram {
     /** A practice question on the section, answered right there. */
     class QCard(override val id: String, override val deck: Deck, override val section: String, val q: Question) : Card
 
-    fun build(decks: List<Deck>, terms: Boolean, mixes: Boolean, outcomes: Boolean, shuffle: Boolean, seed: Int, questions: Boolean = true): List<Card> {
+    /**
+     * [essentials]: just what each learning objective needs: the objective itself, the key term it rests on,
+     * and one question per section (the full chapter has every key term, the mix-ups and two questions per
+     * objective).
+     */
+    fun build(
+        decks: List<Deck>, terms: Boolean, mixes: Boolean, outcomes: Boolean, shuffle: Boolean, seed: Int,
+        questions: Boolean = true, essentials: Boolean = false,
+    ): List<Card> {
         val out = ArrayList<Card>()
         for (d in decks) {
             val pairs = if (mixes) pairs(d) else emptyList()
@@ -29,30 +37,55 @@ object Cram {
             for ((section, objs) in bySection) {
                 val part = ArrayList<Card>()
                 val shown = HashSet<String>()
+                var sectionMix = 0
+                val sectionQs = ArrayList<Question>()
                 // Each learning objective first, then its own key terms, their mix-ups, and its questions.
                 for (o in objs) {
                     if (outcomes) part.add(OutcomeCard("o:${d.id}:${o.id}", d, section, o))
-                    val ts = d.termsFor(o).filter { it.definition.isNotBlank() && shown.add(it.id) }
+                    val ts = (if (essentials) core(d, o) else d.termsFor(o)).filter { it.definition.isNotBlank() && shown.add(it.id) }
                     if (terms) ts.forEach { part.add(TermCard("t:${d.id}:${it.id}", d, section, it)) }
                     if (mixes) {
                         val ids = ts.map { it.id }.toSet()
                         pairs.filter { (a, b) -> a.id in ids || b.id in ids }.forEach { (a, b) ->
                             val key = listOf(a.id, b.id).sorted().joinToString("|")
-                            if (usedPair.add(key)) part.add(MixCard("m:${d.id}:$key", d, section, a, b))
+                            if (!essentials && usedPair.add(key)) {
+                                part.add(MixCard("m:${d.id}:$key", d, section, a, b))
+                                sectionMix++
+                            }
                         }
                     }
                     // Two practice questions per objective: understanding and a scenario first (the key terms
                     // already cover plain recall).
-                    if (questions) {
+                    if (questions && essentials) sectionQs.addAll(d.questionsFor(o))
+                    if (questions && !essentials) {
                         val qs = d.questionsFor(o).sortedByDescending { it.level }
                         val picked = (listOfNotNull(qs.firstOrNull { it.level == 3 }, qs.firstOrNull { it.level == 2 }) + qs).distinct().take(2)
                         picked.forEach { q -> part.add(QCard("q:${d.id}:${q.id}", d, section, q.shuffledChoices(Random((q.id + seed).hashCode())))) }
                     }
                 }
+                // Essentials: one question for the whole section, a scenario if there is one, at the end.
+                (sectionQs.firstOrNull { it.level == 3 } ?: sectionQs.firstOrNull { it.level == 2 } ?: sectionQs.firstOrNull())?.let { q ->
+                    part.add(QCard("q:${d.id}:${q.id}", d, section, q.shuffledChoices(Random((q.id + seed).hashCode()))))
+                }
                 out.addAll(part)
             }
         }
         return if (shuffle) out.shuffled(Random(seed)) else out
+    }
+
+    /**
+     * The key term an objective really rests on: the one its own words, answer and steps use most.
+     */
+    fun core(d: Deck, o: Objective): List<Term> {
+        val text = norm(o.text + " " + o.answer + " " + o.steps.joinToString(" ") + " " + o.lesson.joinToString(" ") { it.text })
+        val ranked = d.termsFor(o).map { t ->
+            val hits = Trials.names(t).map { norm(it) }.filter { it.length >= 2 }.sumOf { n ->
+                val base = if (n.length > 3 && n.endsWith("s")) n.dropLast(1) else n
+                Regex("\\b" + Regex.escape(base) + "(s|es)?\\b").findAll(text).count()
+            }
+            t to hits
+        }.filter { it.second > 0 }.sortedByDescending { it.second }.map { it.first }
+        return ranked.take(1).ifEmpty { d.termsFor(o).take(1) }
     }
 
     /** Wrong choices for a key term: the terms most easily mixed up with it, each with its own meaning. */
