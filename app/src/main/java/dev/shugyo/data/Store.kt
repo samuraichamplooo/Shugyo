@@ -56,6 +56,9 @@ object Store {
 
     fun dir(id: String) = File(root, id).apply { mkdirs() }
 
+    /** A file of the app's own (not a set's), e.g. med math progress. */
+    fun appFile(name: String) = File(root.parentFile, name)
+
     fun deck(id: String): Deck? = _decks.value.firstOrNull { it.id == id }
 
     fun figureFile(deckId: String, figure: Figure) = File(dir(deckId), figure.file)

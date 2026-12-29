@@ -34,6 +34,8 @@ sealed interface Route {
     data class Reader(val deckId: String = "") : Route
     /** Cram: fast recall cards across chapters ("" = the latest subject's sets). */
     data class Cram(val deckId: String = "") : Route
+    /** Med Math Dojo: "" the hub, a topic id, "test", "cheat" or "method". */
+    data class MedMath(val page: String = "") : Route
     /** Taking the exam in progress ([dev.shugyo.data.Exam.current]). */
     data object Exam : Route
     data object ExamResults : Route
