@@ -35,6 +35,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CutCornerShape
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
@@ -104,44 +107,39 @@ fun Screen(
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                .padding(start = 4.dp, end = 8.dp, top = 6.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (onBack != null) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Paper)
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = mood.main)
                 }
             } else {
                 Spacer(Modifier.width(12.dp))
             }
             Column(Modifier.weight(1f)) {
                 Text(
-                    title, style = MaterialTheme.typography.titleLarge, color = Paper,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    title.uppercase(), fontFamily = Condensed, fontWeight = FontWeight.Bold, fontSize = 21.sp, letterSpacing = 1.2.sp,
+                    color = Paper, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 if (subtitle.isNotBlank()) {
-                    Text(subtitle, fontSize = 13.sp, color = Faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        subtitle.uppercase(), fontFamily = Mono, fontSize = 10.5.sp, letterSpacing = 0.8.sp, color = Faint,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
             actions()
             if (buddy) PartnerBuddy(44.dp, Modifier.padding(start = 2.dp))
         }
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(2.dp)
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(mood.main.copy(alpha = 0.85f), mood.second.copy(alpha = 0.45f), Color.Transparent),
-                    ),
-                ),
-        )
+        HudLine(mood.main, mood.second, mood.glyph)
         Column(Modifier.weight(1f).fillMaxWidth(), content = content)
     }
     if (buddy) BuddyBubble(Modifier.align(Alignment.TopEnd).padding(top = 56.dp, end = 14.dp))
     }
 }
 
+/** A terminal panel: cut top corner, hairline border, and corner brackets in its accent color. */
 @Composable
 fun InkCard(
     modifier: Modifier = Modifier,
@@ -152,57 +150,133 @@ fun InkCard(
     tint: Color? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = CutCornerShape(topEnd = 14.dp)
     val src = remember { MutableInteractionSource() }
-    // A card with a coloured border gets a wash of that colour from its top corner.
-    val wash = tint ?: if (border != Hairline && border.alpha >= 0.2f) border.copy(alpha = 1f) else null
-    val base = color.copy(alpha = color.alpha * 0.92f)
+    val accent = tint ?: if (border != Hairline && border.alpha >= 0.15f) border.copy(alpha = 1f) else Seal.copy(alpha = 0.75f)
+    val base = color.copy(alpha = color.alpha * 0.94f)
     Column(
         modifier
-            .then(if (onClick != null) Modifier.pressBounce(src, 0.025f) else Modifier)
+            .then(if (onClick != null) Modifier.pressBounce(src, 0.02f) else Modifier)
             .clip(shape)
-            .background(Brush.verticalGradient(listOf(lerp(base, Color.White.copy(alpha = base.alpha), 0.04f), base)))
-            .then(
-                if (wash != null) {
-                    Modifier.background(Brush.linearGradient(listOf(wash.copy(alpha = 0.16f), Color.Transparent), Offset.Zero, Offset(700f, 520f)))
-                } else Modifier,
-            )
+            .background(Brush.verticalGradient(listOf(lerp(base, accent.copy(alpha = base.alpha), 0.05f), base)))
             .border(1.dp, border, shape)
+            .drawWithContent {
+                drawContent()
+                brackets(accent)
+            }
             .then(if (onClick != null) Modifier.clickable(interactionSource = src, indication = LocalIndication.current, onClick = onClick) else Modifier)
             .padding(padding),
         content = content,
     )
 }
 
+/** Corner brackets: top-left and bottom-right, like a targeting frame. */
+fun androidx.compose.ui.graphics.drawscope.DrawScope.brackets(c: Color, len: Float = 10.dp.toPx(), w: Float = 2.dp.toPx()) {
+    val h = size.height
+    val wd = size.width
+    drawRect(c, Offset.Zero, Size(len, w))
+    drawRect(c, Offset.Zero, Size(w, len))
+    drawRect(c, Offset(wd - len, h - w), Size(len, w))
+    drawRect(c, Offset(wd - w, h - len), Size(w, len))
+}
+
+/** The line under a screen's title: a bright lead segment, a hairline, ticks, and the screen's kanji tag. */
 @Composable
-fun Pill(text: String, color: Color, modifier: Modifier = Modifier, filled: Boolean = false) {
-    Box(
-        modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (filled) color else color.copy(alpha = 0.16f))
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+fun HudLine(main: Color, second: Color, glyph: String) {
+    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Canvas(Modifier.weight(1f).height(8.dp)) {
+            val y = size.height / 2
+            drawRect(main.copy(alpha = 0.35f), Offset(0f, y - 0.5.dp.toPx()), Size(size.width, 1.dp.toPx()))
+            drawRect(main, Offset(0f, y - 1.5.dp.toPx()), Size(44.dp.toPx(), 3.dp.toPx()))
+            val tick = 6.dp.toPx()
+            val gap = 3.dp.toPx()
+            for (i in 0 until 3) {
+                drawRect(if (i == 1) second else main, Offset(size.width - (3 - i) * (tick + gap), y - 1.5.dp.toPx()), Size(tick, 3.dp.toPx()))
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Text("$glyph // SYS.OK", fontFamily = Mono, fontSize = 9.sp, letterSpacing = 1.sp, color = main.copy(alpha = 0.8f))
+    }
+}
+
+/** A menu line: ▸ LABEL, a small line under it, and a value at the right. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun MenuRow(
+    label: String,
+    meta: String = "",
+    accent: Color = Seal,
+    sub: String = "",
+    lead: String = "▸",
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(vertical = 9.dp, horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (filled) Ink else color)
+        Text(lead, color = accent, fontFamily = Mono, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(label.uppercase(), color = Paper, fontFamily = Condensed, fontWeight = FontWeight.Bold, fontSize = 16.5.sp, letterSpacing = 0.8.sp, lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (sub.isNotBlank()) Text(sub, color = Faint, fontFamily = Mono, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (meta.isNotBlank()) {
+            Spacer(Modifier.width(8.dp))
+            Text(meta, color = accent, fontFamily = Mono, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+/** A panel with a terminal header line: ┌ TITLE ──── TAG. */
+@Composable
+fun TermPanel(title: String, tag: String = "", accent: Color = Seal, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    InkCard(modifier.fillMaxWidth(), border = accent.copy(alpha = 0.35f), padding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("┌ ${title.uppercase()}", color = accent, fontFamily = Mono, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.weight(1f).height(1.dp).background(accent.copy(alpha = 0.25f)))
+            if (tag.isNotBlank()) {
+                Spacer(Modifier.width(8.dp))
+                Text(tag, color = Faint, fontFamily = Mono, fontSize = 10.sp, letterSpacing = 1.sp)
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        content()
     }
 }
 
 @Composable
-fun Bar(fraction: Float, color: Color, modifier: Modifier = Modifier, height: Dp = 8.dp, track: Color = CardHigh) {
-    val f by androidx.compose.animation.core.animateFloatAsState(fraction.coerceIn(0f, 1f), androidx.compose.animation.core.tween(700), label = "bar")
+fun Pill(text: String, color: Color, modifier: Modifier = Modifier, filled: Boolean = false) {
+    val shape = CutCornerShape(3.dp)
     Box(
         modifier
-            .fillMaxWidth()
-            .height(height)
-            .clip(RoundedCornerShape(50))
-            .background(track),
+            .clip(shape)
+            .background(if (filled) color else color.copy(alpha = 0.12f))
+            .border(1.dp, color.copy(alpha = 0.55f), shape)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
-        Box(
-            Modifier
-                .fillMaxWidth(f)
-                .height(height)
-                .clip(RoundedCornerShape(50))
-                .background(Brush.horizontalGradient(listOf(lerp(color, Ink, 0.25f), color, lerp(color, Color.White, 0.25f)))),
-        )
+        Text(text.uppercase(), fontFamily = Mono, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp, color = if (filled) Ink else color)
+    }
+}
+
+/** A segmented progress bar: ▓▓▓▓░░░. */
+@Composable
+fun Bar(fraction: Float, color: Color, modifier: Modifier = Modifier, height: Dp = 8.dp, track: Color = CardHigh) {
+    val f by androidx.compose.animation.core.animateFloatAsState(fraction.coerceIn(0f, 1f), androidx.compose.animation.core.tween(700), label = "bar")
+    Canvas(modifier.fillMaxWidth().height(height)) {
+        val seg = 5.dp.toPx()
+        val gap = 2.dp.toPx()
+        val n = ((size.width + gap) / (seg + gap)).toInt().coerceAtLeast(1)
+        val lit = n * f
+        for (i in 0 until n) {
+            val x = i * (seg + gap)
+            val on = i < lit
+            drawRect(if (on) color.copy(alpha = 0.55f + 0.45f * (i + 1) / n) else track, Offset(x, 0f), Size(seg, size.height))
+        }
     }
 }
 
@@ -237,18 +311,18 @@ fun BigButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     color: Color = Seal,
-    textColor: Color = Paper,
+    textColor: Color = Ink,
     enabled: Boolean = true,
 ) {
     val src = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(16.dp)
+    val shape = CutCornerShape(topStart = 10.dp, bottomEnd = 10.dp)
     Button(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier
             .pressBounce(src)
             .height(52.dp)
-            .then(if (enabled) Modifier.shadow(8.dp, shape, ambientColor = color, spotColor = color) else Modifier),
+            .then(if (enabled) Modifier.shadow(6.dp, shape, ambientColor = color, spotColor = color) else Modifier),
         shape = shape,
         interactionSource = src,
         colors = ButtonDefaults.buttonColors(
@@ -256,7 +330,7 @@ fun BigButton(
             disabledContainerColor = CardHigh, disabledContentColor = Faint,
         ),
     ) {
-        Text(text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Text(text.uppercase(), fontFamily = Condensed, fontSize = 17.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -268,17 +342,24 @@ fun GhostButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier
         enabled = enabled,
         modifier = modifier.pressBounce(src).height(48.dp),
         interactionSource = src,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, Line),
+        shape = CutCornerShape(topStart = 8.dp, bottomEnd = 8.dp),
+        border = BorderStroke(1.dp, if (color == Paper) Line else color.copy(alpha = 0.5f)),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = color, disabledContentColor = Faint),
     ) {
-        Text(text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text(text.uppercase(), fontFamily = Condensed, fontSize = 15.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
+/** A section heading: ■ LABEL ─────────── */
 @Composable
 fun SectionLabel(text: String, modifier: Modifier = Modifier) {
-    Text(text.uppercase(), style = Label, modifier = modifier.padding(top = 18.dp, bottom = 8.dp))
+    Row(modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(6.dp).background(Seal))
+        Spacer(Modifier.width(8.dp))
+        Text(text.uppercase(), style = Label.copy(color = Soft))
+        Spacer(Modifier.width(8.dp))
+        Box(Modifier.weight(1f).height(1.dp).background(Line))
+    }
 }
 
 /** Bright colors for key terms on dark screens: each term always gets the same one. */

@@ -47,6 +47,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -100,8 +101,8 @@ fun moodFor(r: Route): Mood = when (r) {
 }
 
 /**
- * Behind every screen: two slow glows in the screen's colours, motes of light drifting up, and the mode's
- * kanji, very faint. Calm motion keeps the glows and stills the rest.
+ * Behind every screen: a terminal grid in the screen's colours with scanlines and a vignette, a slow scan
+ * sweep, and the mode's kanji, very faint. Calm motion keeps it all still.
  */
 @Composable
 fun Backdrop(route: Route) {
@@ -122,16 +123,59 @@ fun Backdrop(route: Route) {
             }
         }
     }
-    val motes = remember { List(26) { Mote(Random(it * 7919)) } }
     Box(Modifier.fillMaxSize()) {
-        Canvas(Modifier.fillMaxSize()) {
+        // The terminal: a faint grid, a glow in one corner, scanlines and a vignette. Drawn once (its own layer).
+        androidx.compose.foundation.layout.Spacer(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer()
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    val cell = 28.dp.toPx()
+                    val minor = Path()
+                    val major = Path()
+                    var i = 0
+                    var x = 0f
+                    while (x <= w) {
+                        (if (i % 4 == 0) major else minor).apply { moveTo(x, 0f); lineTo(x, h) }
+                        x += cell
+                        i++
+                    }
+                    i = 0
+                    var y = 0f
+                    while (y <= h) {
+                        (if (i % 4 == 0) major else minor).apply { moveTo(0f, y); lineTo(w, y) }
+                        y += cell
+                        i++
+                    }
+                    val hair = Stroke(1f)
+                    val step = 3.dp.toPx()
+                    onDrawBehind {
+                        drawRect(Brush.radialGradient(listOf(main.copy(alpha = 0.16f), Color.Transparent), Offset(w * 0.92f, h * 0.02f), w * 0.95f))
+                        drawRect(Brush.radialGradient(listOf(second.copy(alpha = 0.07f), Color.Transparent), Offset(w * 0.05f, h * 0.95f), w * 0.8f))
+                        drawPath(minor, main.copy(alpha = 0.035f), style = hair)
+                        drawPath(major, main.copy(alpha = 0.075f), style = hair)
+                        var sy = 0f
+                        while (sy < h) {
+                            drawRect(Color.Black.copy(alpha = 0.22f), Offset(0f, sy), Size(w, 1f))
+                            sy += step
+                        }
+                        drawRect(Brush.radialGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f)), Offset(w / 2, h * 0.45f), maxOf(w, h) * 0.8f))
+                    }
+                },
+        )
+        // A slow scan line sweeping down the screen.
+        if (lively) Canvas(Modifier.fillMaxSize()) {
             val t = time.value
-            val w = size.width
-            val h = size.height
-            glow(main, 0.20f, Offset(w * (0.86f + 0.08f * sin(t * 0.07f)), h * (0.06f + 0.05f * cos(t * 0.05f))), w * 0.85f)
-            glow(second, 0.13f, Offset(w * (0.08f + 0.1f * cos(t * 0.06f)), h * (0.78f + 0.07f * sin(t * 0.045f))), w * 0.9f)
-            glow(main, 0.08f, Offset(w * (0.55f + 0.2f * sin(t * 0.03f)), h * 1.02f), w * 0.7f)
-            if (lively) for (m in motes) m.draw(this, t, main, second)
+            val period = 9f
+            val band = 90.dp.toPx()
+            val y = ((t % period) / period) * (size.height + band * 2) - band
+            drawRect(
+                Brush.verticalGradient(listOf(Color.Transparent, main.copy(alpha = 0.07f), Color.Transparent), startY = y - band, endY = y + band),
+                Offset(0f, y - band), Size(size.width, band * 2),
+            )
+            drawRect(main.copy(alpha = 0.10f), Offset(0f, y), Size(size.width, 1.dp.toPx()))
         }
         // A lesson page's own pattern, crossfading as the pages turn.
         AnimatedContent(
@@ -149,39 +193,6 @@ fun Backdrop(route: Route) {
                 g, fontFamily = Mincho, fontWeight = FontWeight.Bold, fontSize = 300.sp, color = main.copy(alpha = 0.05f),
                 modifier = Modifier.offset(x = 48.dp, y = 60.dp),
             )
-        }
-    }
-}
-
-private fun DrawScope.glow(c: Color, a: Float, at: Offset, r: Float) {
-    drawCircle(Brush.radialGradient(listOf(c.copy(alpha = a), c.copy(alpha = a * 0.35f), Color.Transparent), at, r), r, at)
-}
-
-/** One drifting speck: a dot, or now and then a little petal. */
-private class Mote(r: Random) {
-    val x = r.nextFloat()
-    val y0 = r.nextFloat()
-    val speed = 0.012f + r.nextFloat() * 0.03f
-    val drift = 0.01f + r.nextFloat() * 0.03f
-    val phase = r.nextFloat() * 6.28f
-    val dot = 1.2f + r.nextFloat() * 2.4f
-    val petal = r.nextInt(5) == 0
-    val tone = r.nextInt(3)
-    val alpha = 0.12f + r.nextFloat() * 0.22f
-
-    fun draw(d: DrawScope, t: Float, main: Color, second: Color) = with(d) {
-        val y = 1.05f - ((y0 + t * speed) % 1.1f)
-        val px = (x + drift * sin(t * 0.5f + phase)) * size.width
-        val py = y * size.height
-        val c = when (tone) { 0 -> main; 1 -> second; else -> Paper }
-        val a = alpha * (0.65f + 0.35f * sin(t * 1.3f + phase))
-        val s = dot.dp.toPx()
-        if (petal) {
-            rotate(t * 40f + phase * 57f, Offset(px, py)) {
-                drawOval(c, Offset(px - s * 1.6f, py - s * 0.8f), Size(s * 3.2f, s * 1.6f), alpha = a)
-            }
-        } else {
-            drawCircle(c, s, Offset(px, py), alpha = a)
         }
     }
 }

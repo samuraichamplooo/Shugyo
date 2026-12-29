@@ -3,6 +3,8 @@ package dev.shugyo.ui
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,6 +54,34 @@ fun HomeScreen(loaded: Boolean) {
     val settings by Prefs.settings.collectAsState()
     val run by BuildRunner.state.collectAsState()
     var adding by remember { mutableStateOf(false) }
+    // Deleting chapters: pick several in Manage mode, or long-press one.
+    var manage by remember { mutableStateOf(false) }
+    val picked = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+    var askDelete by remember { mutableStateOf<List<String>?>(null) }
+    askDelete?.let { ids ->
+        val names = decks.filter { it.id in ids }.map { it.title }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { askDelete = null },
+            containerColor = Card,
+            title = { Text(if (ids.size == 1) "Delete this chapter?" else "Delete ${ids.size} chapters?", fontFamily = Condensed, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    names.take(6).joinToString("\n") { "▸ $it" } + (if (names.size > 6) "\n…and ${names.size - 6} more" else "") +
+                        "\n\nIts lessons, cards, progress and saved pages are removed for good.",
+                    color = Soft,
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    ids.forEach { Store.delete(it) }
+                    askDelete = null
+                    manage = false
+                    picked.clear()
+                }) { Text("DELETE", color = Bad, fontFamily = Condensed, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { askDelete = null }) { Text("CANCEL", color = Soft, fontFamily = Condensed) } },
+        )
+    }
     val importers = rememberImporters(onAdded = { Nav.go(Route.Build) })
 
     Box(Modifier.fillMaxSize()) {
@@ -67,15 +97,17 @@ fun HomeScreen(loaded: Boolean) {
                     Text("修行", fontFamily = Mincho, fontWeight = FontWeight.Bold, fontSize = 34.sp, color = Seal)
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("Shugyō", fontFamily = Mincho, fontWeight = FontWeight.Bold, fontSize = 22.sp, color = Paper)
-                        Text("your training journey", color = Faint, fontSize = 13.sp)
+                        Text("SHUGYŌ", fontFamily = Condensed, fontWeight = FontWeight.Bold, fontSize = 24.sp, letterSpacing = 4.sp, color = Paper)
+                        val date = remember { java.text.SimpleDateFormat("EEE dd MMM", java.util.Locale.US).format(java.util.Date()).uppercase() }
+                        Text(
+                            "SYS.OK · $date · LV ${Stats.level(settings.xp)}",
+                            fontFamily = Mono, fontSize = 10.5.sp, letterSpacing = 1.sp, color = Faint,
+                        )
                     }
-                    IconButton(onClick = { Nav.go(Route.Settings) }) { Icon(Icons.Filled.Settings, "Settings", tint = Soft) }
+                    IconButton(onClick = { Nav.go(Route.Settings) }) { Icon(Icons.Filled.Settings, "Settings", tint = Seal) }
                 }
             }
-            item { TrainerCard(settings.xp, settings.dailyGoal) }
-            item { Box(Modifier.enter(1)) { QuestsCard() } }
-            item(key = "nursing") { NursingToolkit() }
+            item(key = "today") { TodayPanel(decks, settings.xp, settings.dailyGoal) }
 
             if (run.running) {
                 item {
@@ -133,31 +165,23 @@ fun HomeScreen(loaded: Boolean) {
             }
 
             if (decks.isNotEmpty()) {
-                item(key = "cram") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        InkCard(Modifier.weight(1f), onClick = { Nav.go(Route.Reader()) }, border = NotesColor.copy(alpha = 0.5f)) {
-                            Text("📖 Speed Read", color = Paper, fontWeight = FontWeight.Bold)
-                            Text("The book you scanned, every line, the facts lit up.", color = Soft, fontSize = 13.sp, lineHeight = 17.sp)
-                        }
-                        InkCard(Modifier.weight(1f), onClick = { Nav.go(Route.Cram()) }, border = Seal.copy(alpha = 0.5f)) {
-                            Text("🔥 Cram", color = Paper, fontWeight = FontWeight.Bold)
-                            Text("Terms, mix-ups & outcomes across chapters until they stick.", color = Soft, fontSize = 13.sp, lineHeight = 17.sp)
-                        }
-                    }
+                item(key = "courses") {
+                    CoursesPanel(decks, tick, manage, picked, onManage = {
+                        manage = !manage
+                        picked.clear()
+                    }, onAskDelete = { askDelete = it })
                 }
-                item(key = "outcomes") {
-                    InkCard(onClick = { Nav.go(Route.Outcomes()) }, border = LearnColor.copy(alpha = 0.4f)) {
-                        Text("📋 Rapid review: outcome cards", color = Paper, fontWeight = FontWeight.Bold)
-                        Text("Every learning outcome answered step by step, across chapters. No dojo needed.", color = Soft, fontSize = 14.sp)
+                item(key = "study") {
+                    TermPanel("Study modes", tag = "学", accent = LearnColor) {
+                        MenuRow("Cram", "▶", Seal, sub = "Terms, mix-ups, outcomes & questions across chapters") { Nav.go(Route.Cram()) }
+                        MenuRow("Speed Read", "▶", NotesColor, sub = "The book you scanned, facts lit up") { Nav.go(Route.Reader()) }
+                        MenuRow("Outcome cards", "▶", LearnColor, sub = "Every learning outcome, step by step") { Nav.go(Route.Outcomes()) }
                     }
                 }
             }
-
-            val groups = decks.groupBy { it.subject.ifBlank { "Other" } }
-            groups.forEach { (subject, list) ->
-                item(key = "h:$subject") { SectionLabel(subject) }
-                items(list, key = { it.id }) { d -> Box(Modifier.enter(list.indexOf(d) + 1)) { DeckRow(d, tick) } }
-            }
+            item(key = "nursing") { NursingToolkit() }
+            item(key = "training") { TrainingRow() }
+            item { Spacer(Modifier.height(8.dp)) }
         }
 
         Box(
@@ -167,7 +191,17 @@ fun HomeScreen(loaded: Boolean) {
                 .navigationBarsPadding()
                 .padding(16.dp),
         ) {
-            BigButton("＋ Scan a chapter", { adding = true }, Modifier.fillMaxWidth())
+            if (manage) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    GhostButton("Cancel", {
+                        manage = false
+                        picked.clear()
+                    }, Modifier.weight(1f))
+                    BigButton("Delete ${picked.size}", { askDelete = picked.toList() }, Modifier.weight(1.4f), color = Bad, textColor = Ink, enabled = picked.isNotEmpty())
+                }
+            } else {
+                BigButton("＋ Scan a chapter", { adding = true }, Modifier.fillMaxWidth())
+            }
         }
     }
 
@@ -221,98 +255,149 @@ private fun AddOption(emoji: String, title: String, body: String, onClick: () ->
     }
 }
 
+/** Today: the daily goal, the streak, and the cards that are due. */
 @Composable
-private fun TrainerCard(xp: Int, goal: Int) {
-    val level = Stats.level(xp)
+private fun TodayPanel(decks: List<Deck>, xp: Int, goal: Int) {
     val today = Stats.xpToday()
     val streak = Stats.streakNow()
-    if (!dev.shugyo.game.Creatures.hasPartner()) {
-        InkCard(onClick = { Nav.go(Route.Partner) }, border = BattleColor.copy(alpha = 0.5f)) {
-            Text("Choose your partner", color = Paper, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            Text("A study creature that trains, battles and evolves with you.", color = Faint, fontSize = 13.sp)
-            Spacer(Modifier.height(8.dp))
-            Row(
-                Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                dev.shugyo.game.Creatures.starters.forEach {
-                    dev.shugyo.game.CreatureView(it.species, Modifier.size(72.dp), stage = 1)
-                }
-            }
-        }
-        return
-    }
-    val (partner, stage) = dev.shugyo.game.Creatures.partner()
-    val needs = remember(level, dev.shugyo.data.Goals.state.collectAsState().value) { dev.shugyo.data.Goals.nextEvolution(level) }
-    var pets by remember { mutableIntStateOf(0) }
-    InkCard(tint = Gold) {
+    val due = decks.map { it to Srs.waitingToday(it, Store.progress(it.id)) }.filter { it.second > 0 }
+    val dueTotal = due.sumOf { it.second }
+    val g = goal.coerceAtLeast(1)
+    TermPanel("Today", tag = "日課", accent = Gold) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(contentAlignment = Alignment.BottomEnd) {
-                // Tap your partner and it hops.
-                dev.shugyo.game.CreatureView(
-                    partner,
-                    Modifier
-                        .size(96.dp)
-                        .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) {
-                            pets++
-                            Fx.pop(listOf("♥", "♪", "✨", "!").random(), Gold, center = true)
-                        },
-                    stage = stage,
-                    cheerKey = pets,
-                )
-                Ring(today.toFloat() / goal.coerceAtLeast(1), Gold, size = 34.dp, stroke = 4.dp) {
-                    Text("$today", color = Paper, fontWeight = FontWeight.Bold, fontSize = 9.sp)
-                }
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(partner.name, color = Paper, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Lv $level · ${partner.element.emoji} ${dev.shugyo.game.Creatures.partnerStageName()}", color = Soft, fontSize = 13.sp)
-                    Spacer(Modifier.width(6.dp))
-                    Pill(Stats.rank(level), Gold)
-                }
-                Spacer(Modifier.height(8.dp))
-                Bar(Stats.levelProgress(xp), Gold)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "${Stats.xpFor(level + 1) - xp} XP to Lv ${level + 1}" + (if (needs.isEmpty()) " · fully evolved" else ""),
-                    color = Faint, fontSize = 12.sp,
-                )
-                if (needs.isNotEmpty()) {
-                    Text(
-                        "To evolve: " + needs.joinToString(" · ") { (what, done) -> (if (done) "✓ " else "") + what },
-                        color = Faint, fontSize = 12.sp, lineHeight = 16.sp,
-                    )
-                }
-                Text(
-                    (if (streak > 0) "🔥 $streak-day streak" else "Start a streak today") + " · today $today/$goal XP",
-                    color = if (streak > 0) Gold else Faint, fontSize = 12.sp,
-                )
-            }
+            Text("DAILY GOAL", style = Label)
+            Spacer(Modifier.weight(1f))
+            Text("$today/$g XP · ${(today * 100 / g).coerceAtMost(999)}%", fontFamily = Mono, fontSize = 12.sp, color = Gold, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.height(6.dp))
+        Bar(today.toFloat() / g, Gold, height = 10.dp)
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (streak > 0) "🔥 $streak-DAY STREAK" else "○ START A STREAK TODAY", fontFamily = Mono, fontSize = 11.sp, color = if (streak > 0) Seal else Faint, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            if (dueTotal > 0) Text(
+                "⚠ $dueTotal CARDS DUE · 警告", fontFamily = Mono, fontSize = 11.sp, color = Gold, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clickable { Nav.go(Route.Cards(due.maxBy { it.second }.first.id)) }.padding(4.dp),
+            )
         }
     }
 }
 
+/** Courses: each subject a folder of chapters; long-press a chapter (or Manage) to delete. */
 @Composable
-private fun DeckRow(d: Deck, @Suppress("UNUSED_PARAMETER") tick: Int) {
+private fun CoursesPanel(
+    decks: List<Deck>,
+    @Suppress("UNUSED_PARAMETER") tick: Int,
+    manage: Boolean,
+    picked: MutableList<String>,
+    onManage: () -> Unit,
+    onAskDelete: (List<String>) -> Unit,
+) {
+    val groups = decks.groupBy { it.subject.ifBlank { "Other" } }
+    val open = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
+    TermPanel("Courses", tag = "${decks.size} SETS", accent = Seal) {
+        groups.forEach { (subject, list) ->
+            val isOpen = manage || (open[subject] ?: (groups.size == 1))
+            val due = list.sumOf { Srs.waitingToday(it, Store.progress(it.id)) }
+            MenuRow(
+                subject, "[${list.size.toString().padStart(2, '0')} SETS]", Seal,
+                sub = if (due > 0) "$due cards due" else "",
+                lead = if (isOpen) "▾" else "▸",
+            ) { open[subject] = !isOpen }
+            if (isOpen) list.forEach { d -> ChapterRow(d, manage, d.id in picked, onPick = {
+                if (d.id in picked) picked.remove(d.id) else picked.add(d.id)
+            }, onLong = { onAskDelete(listOf(d.id)) }) }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Line.copy(alpha = 0.6f)))
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.End) {
+            Text(
+                if (manage) "DONE" else "MANAGE", fontFamily = Mono, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp,
+                color = if (manage) Seal else Faint,
+                modifier = Modifier.clickable(onClick = onManage).padding(horizontal = 6.dp, vertical = 4.dp),
+            )
+        }
+        if (!manage) Text("Long-press a chapter to delete it.", color = Faint, fontSize = 11.sp, fontFamily = Mono)
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun ChapterRow(d: Deck, manage: Boolean, isPicked: Boolean, onPick: () -> Unit, onLong: () -> Unit) {
     val p = Store.progress(d.id)
     val mastery = Srs.mastery(d, p)
     val waiting = Srs.waitingToday(d, p)
-    InkCard(onClick = { Nav.go(Route.DeckHome(d.id)) }) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                onClick = { if (manage) onPick() else Nav.go(Route.DeckHome(d.id)) },
+                onLongClick = onLong,
+            )
+            .padding(start = 22.dp, top = 7.dp, bottom = 7.dp, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (manage) {
+            Box(
+                Modifier
+                    .size(18.dp)
+                    .border(1.5.dp, if (isPicked) Bad else Faint, androidx.compose.foundation.shape.CutCornerShape(3.dp))
+                    .background(if (isPicked) Bad.copy(alpha = 0.5f) else Card),
+            )
+            Spacer(Modifier.width(10.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(d.title, color = Paper, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 18.sp)
+            Text(
+                "${d.objectives.size} OBJ · ${d.terms.size} TERMS · ${d.questions.size} Q" + if (d.drugs.isNotEmpty()) " · ${d.drugs.size} DRUGS" else "",
+                fontFamily = Mono, fontSize = 10.sp, color = Faint,
+            )
+            Spacer(Modifier.height(4.dp))
+            Bar(mastery, if (mastery >= 0.8f) Good else Seal, height = 4.dp)
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(horizontalAlignment = Alignment.End) {
+            Text("${(mastery * 100).toInt()}%", fontFamily = Mono, fontSize = 12.sp, color = if (mastery >= 0.8f) Good else Paper, fontWeight = FontWeight.Bold)
+            if (waiting > 0) Text("$waiting DUE", fontFamily = Mono, fontSize = 10.sp, color = Gold)
+        }
+    }
+}
+
+/** The game, tucked into one row: your partner and level, quests and coins. */
+@Composable
+private fun TrainingRow() {
+    val bag by dev.shugyo.data.Bag.state.collectAsState()
+    val settings by Prefs.settings.collectAsState()
+    val level = Stats.level(settings.xp)
+    val done = bag.quests.count { it in bag.done }
+    TermPanel("Training", tag = "修", accent = BattleColor) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Ring(mastery, if (mastery >= 0.8f) Good else Seal, size = 54.dp, stroke = 5.dp) {
-                Text("${(mastery * 100).toInt()}%", color = Paper, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            }
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(d.title, color = Paper, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (dev.shugyo.game.Creatures.hasPartner()) {
+                val (partner, stage) = dev.shugyo.game.Creatures.partner()
+                Row(
+                    Modifier.weight(1f).clickable { Nav.go(Route.Partner) },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    dev.shugyo.game.CreatureView(partner, Modifier.size(52.dp), stage = stage)
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text(partner.name.uppercase(), fontFamily = Condensed, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Paper)
+                        Text("LV $level · ${Stats.rank(level).uppercase()}", fontFamily = Mono, fontSize = 10.sp, color = Faint)
+                        Spacer(Modifier.height(3.dp))
+                        Bar(Stats.levelProgress(settings.xp), BattleColor, height = 4.dp)
+                    }
+                }
+            } else {
                 Text(
-                    "${d.objectives.size} objectives · ${d.terms.size} terms · ${d.questions.size} questions",
-                    color = Faint, fontSize = 12.sp,
+                    "▸ CHOOSE YOUR PARTNER", fontFamily = Condensed, fontWeight = FontWeight.Bold, color = Paper,
+                    modifier = Modifier.weight(1f).clickable { Nav.go(Route.Partner) }.padding(vertical = 8.dp),
                 )
             }
-            if (waiting > 0) Pill("$waiting due", Gold)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.clickable { Nav.go(Route.Shop) }.padding(4.dp), horizontalAlignment = Alignment.End) {
+                Text("QUESTS $done/${bag.quests.size}", fontFamily = Mono, fontSize = 11.sp, color = Gold, fontWeight = FontWeight.Bold)
+                Text("🪙 ${bag.coins}", fontFamily = Mono, fontSize = 13.sp, color = Gold, fontWeight = FontWeight.Bold)
+                Text("SHOP ▸", fontFamily = Mono, fontSize = 10.sp, color = Faint)
+            }
         }
     }
 }

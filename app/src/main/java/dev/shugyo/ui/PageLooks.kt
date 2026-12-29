@@ -35,10 +35,10 @@ enum class Pattern { WAVES, HEMP, ENSO, BAMBOO, MOUNTAINS, SHELL, SAKURA, CLOUDS
 
 class Look(val mood: Mood, val pattern: Pattern)
 
-private val Sakura = Color(0xFFFF9EC7)
-private val Sky = Color(0xFF7FE0FF)
-private val Ember = Color(0xFFFFA65C)
-private val Jade = Color(0xFF6FF0C8)
+private val Sakura = Color(0xFFFF4F9A)
+private val Sky = Color(0xFF4FD6FF)
+private val Ember = Color(0xFFFF7A1F)
+private val Jade = Color(0xFF39F5A0)
 
 /** Ten looks: colors, a kanji and a pattern each. Consecutive lesson pages never share one. */
 val lessonLooks = listOf(

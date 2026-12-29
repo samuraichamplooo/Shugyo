@@ -1,6 +1,9 @@
 package dev.shugyo.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,31 +31,15 @@ fun NursingToolkit() {
     val stats by MedMathStats.state.collectAsState()
     val stars = MedMath.Topic.entries.sumOf { stats[it.id]?.stars ?: 0 }
     val total = MedMath.Topic.entries.size * 3
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        SectionLabel("Nursing toolkit")
-        InkCard(Modifier.fillMaxWidth(), border = Gold.copy(alpha = 0.6f), onClick = { Nav.go(Route.MedMath()) }) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("🧮", fontSize = 30.sp)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("Med Math Dojo", color = Paper, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                    val next = MedMathStats.next()
-                    Text("One method for every problem · up next: ${next.emoji} ${next.title}", color = Soft, fontSize = 13.sp)
-                }
-                Text("★ $stars/$total", color = Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-        // The built-in drills, two to a row.
-        NursingRef.drills.chunked(2).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                row.forEach { d ->
-                    InkCard(Modifier.weight(1f), onClick = { Nav.go(Route.Cram(d.id)) }, padding = PaddingValues(12.dp)) {
-                        Text("${d.emoji} ${d.title}", color = Paper, fontWeight = FontWeight.Bold, fontSize = 14.sp, lineHeight = 18.sp)
-                        Text(d.blurb, color = Faint, fontSize = 12.sp, lineHeight = 15.sp)
-                    }
-                }
-                if (row.size == 1) Spacer(Modifier.weight(1f))
-            }
+    TermPanel("Nursing drills", tag = "看護", accent = Gold) {
+        val next = MedMathStats.next()
+        MenuRow(
+            "Med Math Dojo", "★ $stars/$total", Gold,
+            sub = "One method for every problem · next: ${next.title}",
+        ) { Nav.go(Route.MedMath()) }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Line.copy(alpha = 0.6f)))
+        NursingRef.drills.forEach { d ->
+            MenuRow(d.title, "${d.emoji} ▶", Seal, sub = d.blurb) { Nav.go(Route.Cram(d.id)) }
         }
     }
 }

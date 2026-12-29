@@ -91,13 +91,15 @@ private fun clock(seconds: Int): String {
 
 @Composable
 internal fun Chip(text: String, on: Boolean, onClick: () -> Unit) {
+    val shape = androidx.compose.foundation.shape.CutCornerShape(topStart = 6.dp, bottomEnd = 6.dp)
     Box(
         Modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (on) ExamColor else CardHigh)
+            .clip(shape)
+            .background(if (on) Seal else Card)
+            .border(1.dp, if (on) Seal else Line, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-    ) { Text(text, color = if (on) Ink else Paper, fontWeight = FontWeight.SemiBold, fontSize = 14.sp) }
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+    ) { Text(text, color = if (on) Ink else Soft, fontFamily = Condensed, fontWeight = FontWeight.Bold, fontSize = 15.sp, letterSpacing = 0.4.sp) }
 }
 
 @Composable

@@ -369,9 +369,9 @@ private fun ModeTile(
         border = color.copy(alpha = if (locked) 0.15f else 0.35f),
         onClick = if (locked) null else onClick,
     ) {
-        Text(emoji, fontSize = 28.sp, modifier = if (locked) Modifier else Modifier.floaty())
+        Text(emoji, fontSize = 24.sp)
         Spacer(Modifier.height(8.dp))
-        Text(title, color = if (locked) Faint else Paper, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+        Text(title.uppercase(), color = if (locked) Faint else Paper, fontFamily = Condensed, fontWeight = FontWeight.Bold, fontSize = 17.sp, letterSpacing = 0.8.sp)
         Text(body, color = Faint, fontSize = 13.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 2.dp))
         if (badge.isNotBlank()) {
             Spacer(Modifier.height(10.dp))
