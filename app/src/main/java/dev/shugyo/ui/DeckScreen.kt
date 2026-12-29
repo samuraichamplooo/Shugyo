@@ -275,6 +275,14 @@ fun DeckScreen(deckId: String) {
                     ) { Nav.go(Route.Nursing(deck.id, "conditions")) }
                 }
             }
+            item {
+                Row(Modifier.enter(8), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ModeTile(
+                        "🩺", "NGN case studies", "A client, their chart, and 6 clinical-judgment items: highlight, matrix, bowtie…", BattleColor,
+                        badge = "Next-Gen NCLEX", modifier = Modifier.weight(1f),
+                    ) { Nav.go(Route.Cases(deck.id)) }
+                }
+            }
             if (deck.source.startsWith("http")) {
                 item {
                     Text(

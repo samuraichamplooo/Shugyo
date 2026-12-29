@@ -193,6 +193,10 @@ fun HomeScreen(loaded: Boolean) {
                     adding = false
                     importers.pdf()
                 }
+                AddOption("📊", "PowerPoint slides", "Lecture slides (.pptx): titles, bullets, tables and speaker notes") {
+                    adding = false
+                    importers.slides()
+                }
                 AddOption("📋", "Paste text", "From your notes or a document") {
                     adding = false
                     importers.paste()

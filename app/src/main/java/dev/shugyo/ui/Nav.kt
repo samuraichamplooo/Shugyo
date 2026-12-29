@@ -34,6 +34,8 @@ sealed interface Route {
     data class Reader(val deckId: String = "") : Route
     /** Cram: fast recall cards across chapters ("" = the latest subject's sets). */
     data class Cram(val deckId: String = "") : Route
+    /** A set's Next-Gen NCLEX case studies ("" for the list, else one case). */
+    data class Cases(val deckId: String, val caseId: String = "") : Route
     /** A set's drug cards ("drugs") or condition cards ("conditions"). */
     data class Nursing(val deckId: String, val kind: String) : Route
     /** Med Math Dojo: "" the hub, a topic id, "test", "cheat" or "method". */

@@ -219,6 +219,7 @@ fun BuildScreen() {
                     GhostButton("🌐 Textbook", { Nav.go(Route.Browser) })
                     GhostButton("🖼 Photos", importers.photos)
                     GhostButton("📄 PDF", importers.pdf)
+                    GhostButton("📊 Slides", importers.slides)
                     GhostButton("📋 Paste", importers.paste)
                 }
             }

@@ -37,8 +37,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Ways to add pages besides the browser: photos and screenshots, a PDF, or pasted text. */
-class Importers(val photos: () -> Unit, val pdf: () -> Unit, val paste: () -> Unit)
+/** Ways to add pages besides the browser: photos and screenshots, a PDF, PowerPoint slides, or pasted text. */
+class Importers(val photos: () -> Unit, val pdf: () -> Unit, val paste: () -> Unit, val slides: () -> Unit)
 
 @Composable
 fun rememberImporters(onAdded: () -> Unit): Importers {
@@ -62,6 +62,37 @@ fun rememberImporters(onAdded: () -> Unit): Importers {
     }
     val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) Incoming.pdf.value = uri
+    }
+
+    var problem by remember { mutableStateOf("") }
+    val slidePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            working = "Reading the slides…"
+            val (title, blocks) = withContext(Dispatchers.IO) {
+                try {
+                    dev.shugyo.scan.Slides.name(context, uri) to dev.shugyo.scan.Slides.read(context, uri)
+                } catch (e: Exception) {
+                    "" to emptyList()
+                }
+            }
+            working = ""
+            if (blocks.isEmpty()) {
+                problem = "Couldn't read slides from that file. It needs to be a PowerPoint .pptx (older .ppt files: save them as .pptx or PDF first)."
+            } else {
+                val words = blocks.sumOf { it.text.split(' ').size + it.rows.sumOf { r -> r.size } }
+                Basket.addPage(dev.shugyo.scan.BasketItem.Page("s${System.nanoTime()}", title, "", blocks, emptyList(), words))
+                onAdded()
+            }
+        }
+    }
+    if (problem.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { problem = "" },
+            confirmButton = { TextButton(onClick = { problem = "" }) { Text("OK") } },
+            title = { Text("Slides") },
+            text = { Text(problem) },
+        )
     }
 
     // A PDF picked here or shared from another app.
@@ -121,6 +152,9 @@ fun rememberImporters(onAdded: () -> Unit): Importers {
             photos = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
             pdf = { pdfPicker.launch(arrayOf("application/pdf")) },
             paste = { pasting = true },
+            slides = {
+                slidePicker.launch(arrayOf("application/vnd.openxmlformats-officedocument.presentationml.presentation", "application/octet-stream"))
+            },
         )
     }
 }

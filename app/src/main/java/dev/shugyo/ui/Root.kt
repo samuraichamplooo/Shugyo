@@ -187,6 +187,7 @@ fun Root(activity: Activity) {
                 is Route.Cram -> CramScreen(route.deckId)
                 is Route.MedMath -> MedMathScreen(route.page)
                 is Route.Nursing -> NursingCardsScreen(route.deckId, route.kind)
+                is Route.Cases -> CaseScreen(route.deckId, route.caseId)
                 Route.Exam -> ExamScreen()
                 Route.ExamResults -> ExamResultsScreen()
                 is Route.Trial -> TrialScreen(route.deckId, route.section)

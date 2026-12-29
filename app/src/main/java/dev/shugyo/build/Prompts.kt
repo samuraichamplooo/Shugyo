@@ -351,6 +351,37 @@ Rules:
 - Keep the JSON valid and escape quotes inside strings.
 """.trim()
 
+    /** A Next-Generation NCLEX unfolding case study from a set's material. */
+    fun ngnCase(): String = """
+You write a Next-Generation NCLEX (NGN) case study for ${Prefs.current.audience}. It tests clinical judgment about ONE client whose care fits the STUDY MATERIAL given (learning objectives, lessons, key terms, drug and condition cards, book passages). Use only what the material teaches plus standard, uncontroversial nursing knowledge that agrees with it.
+
+Reply with ONE JSON object only, no markdown, in exactly this shape:
+{"title": "a short title (the problem, not the diagnosis if that would give item 3 away)",
+ "client": "one line: age, sex, setting, why they're getting care",
+ "chart": [{"tab": "Nurses' Notes", "text": ""}, {"tab": "Vital Signs", "text": ""}, {"tab": "Laboratory Results", "text": ""}, {"tab": "Orders", "text": ""}],
+ "items": [
+  {"kind": "highlight", "step": "Recognize cues", "prompt": "Click to highlight the findings that require immediate follow-up.", "segments": [{"text": "", "key": false}], "rationale": ""},
+  {"kind": "matrix", "step": "Analyze cues", "prompt": "For each finding, click to specify whether it is consistent with A or B.", "columns": ["", ""], "rows": [{"text": "", "answer": 0}], "rationale": ""},
+  {"kind": "dropdown", "step": "Prioritize hypotheses", "prompt": "Complete the following sentence by choosing from the lists of options.", "text": "The client is at highest risk for {1} as evidenced by the client's {2}.", "blanks": [{"options": ["", "", ""], "answer": 0}, {"options": ["", "", ""], "answer": 0}], "rationale": ""},
+  {"kind": "sata", "step": "Generate solutions", "prompt": "Which actions should the nurse include in the plan of care? Select all that apply.", "choices": ["", "", "", "", "", ""], "answer": [0, 2], "rationale": ""},
+  {"kind": "bowtie", "step": "Take action", "prompt": "Complete the diagram by choosing the condition the client is most likely experiencing, 2 actions the nurse should take, and 2 parameters to monitor.", "condition": {"options": ["", "", "", ""], "answer": 0}, "actions": {"options": ["", "", "", "", ""], "answer": [0, 1]}, "monitor": {"options": ["", "", "", "", ""], "answer": [0, 1]}, "rationale": ""},
+  {"kind": "matrix", "step": "Evaluate outcomes", "prompt": "For each finding, click to specify whether it indicates the client's condition has improved or not improved.", "columns": ["Improved", "Not improved"], "rows": [{"text": "", "answer": 0}], "rationale": ""}
+ ]}
+
+Rules:
+- Exactly these 6 items, in this order, one per clinical judgment step. Follow each item's shape exactly.
+- The chart is realistic and consistent: nurses' notes in a nurse's voice (time-stamped, 4–8 sentences of assessment findings), vital signs with units, labs with their normal ranges in parentheses, provider orders. Item 6 may describe the client a few hours later, in its prompt.
+- highlight: "segments" are the nurses' note (or an excerpt) split into 8–14 phrases, in order; 3–5 are "key" (the findings that need follow-up).
+- matrix: 4–6 rows; "answer" is the 0-based column.
+- dropdown: 2 blanks, each with 3–4 options; "answer" is the 0-based option.
+- sata: 5–7 choices with 2–4 right; "answer" lists the 0-based positions of the right ones.
+- bowtie: condition 4 options (1 right), actions 5 options (2 right), monitor 5 options (2 right).
+- Wrong options are believable (things a nurse might wrongly pick), never silly. Spread the right answers.
+- "rationale": why each right answer is right and why the tempting wrong ones are wrong, in 2–5 plain sentences.
+- Clinically accurate. No made-up drug doses beyond standard ones; keep numbers consistent across the chart and items.
+- Keep the JSON valid and escape quotes inside strings.
+""".trim()
+
     /** Rapid-review cards: each learning outcome's answer as a few very simple steps. */
     fun outcomeStepsSystem(): String = """
 You turn textbook learning outcomes into rapid exam-review cards for ${Prefs.current.audience}. Each card answers its learning outcome in a few very simple steps, so the student can review a whole chapter in minutes without reading it again.
