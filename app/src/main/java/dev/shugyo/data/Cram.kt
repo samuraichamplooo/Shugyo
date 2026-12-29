@@ -18,6 +18,12 @@ object Cram {
     class MixCard(override val id: String, override val deck: Deck, override val section: String, val a: Term, val b: Term) : Card
     /** [blanks]: always asked as fill-in-the-blanks (Essentials: it stands in for its key terms' cards). */
     class OutcomeCard(override val id: String, override val deck: Deck, override val section: String, val o: Objective, val blanks: Boolean = false) : Card
+    /** A drug card or a condition (disease) card from a nursing chapter. */
+    class InfoCard(override val id: String, override val deck: Deck, override val section: String, val drug: Drug?, val cond: Condition?) : Card {
+        val name get() = drug?.name ?: cond?.name.orEmpty()
+        val fields get() = drug?.fields() ?: cond?.fields().orEmpty()
+    }
+
     /** A practice question on the section, answered right there. */
     class QCard(override val id: String, override val deck: Deck, override val section: String, val q: Question) : Card
 
@@ -29,13 +35,17 @@ object Cram {
      */
     fun build(
         decks: List<Deck>, terms: Boolean, mixes: Boolean, outcomes: Boolean, shuffle: Boolean, seed: Int,
-        questions: Boolean = true, essentials: Boolean = false,
+        questions: Boolean = true, essentials: Boolean = false, nursing: Boolean = true,
     ): List<Card> {
         val out = ArrayList<Card>()
         for (d in decks) {
             val pairs = if (mixes) pairs(d) else emptyList()
             val usedPair = HashSet<String>()
             val everShown = HashSet<String>()
+            val infoShown = HashSet<String>()
+            fun info(o: Objective?, section: String): List<Card> = if (!nursing) emptyList() else
+                d.drugs.filter { (o == null || it.objective == o.id) && infoShown.add(it.id) }.map { InfoCard("dr:${d.id}:${it.id}", d, section, it, null) } +
+                    d.conditions.filter { (o == null || it.objective == o.id) && infoShown.add(it.id) }.map { InfoCard("cd:${d.id}:${it.id}", d, section, null, it) }
             val bySection = d.objectives.groupBy { it.section }
             for ((section, objs) in bySection) {
                 val part = ArrayList<Card>()
@@ -59,6 +69,8 @@ object Cram {
                             }
                         }
                     }
+                    // Its drugs and diseases (nursing chapters).
+                    part.addAll(info(o, section))
                     // Two practice questions per objective: understanding and a scenario first (the key terms
                     // already cover plain recall).
                     if (questions && essentials) sectionQs.addAll(d.questionsFor(o))
@@ -74,6 +86,8 @@ object Cram {
                 }
                 out.addAll(part)
             }
+            // Drugs and diseases not tied to an objective.
+            out.addAll(info(null, "Drugs & diseases"))
             // Key terms no objective links to or names: still in the pile, at the end of the chapter.
             if (terms) d.terms.filter { it.definition.isNotBlank() && it.id !in everShown }.forEach { t ->
                 everShown.add(t.id)

@@ -47,6 +47,7 @@ How to write them:
 - "level" 1 = recall, 2 = understanding, 3 = applying it to a short scenario (clinical when it fits); use all three.
 - "hint" nudges toward the answer without giving it away. "explain" says why the right answer is right and why the most tempting wrong one is wrong, in 1–3 sentences.
 - Stay true to the book: every right answer must be supported by the notes or pages.
+- When the content is clinical (nursing care, pharmacology, diseases), write NCLEX-style items: call the patient "the client"; ask what the nurse should do FIRST or which finding needs follow-up first (priority by ABCs, safety, acute over chronic, unstable over stable), which client statement shows teaching worked or needs further teaching, what can be delegated, and select-all-that-apply for assessments and interventions. Every option is a realistic nursing choice, and "explain" gives the rationale for the right answer and why the tempting wrong one is wrong.
 - Keep the JSON valid and escape quotes inside strings.
 """.trim()
 
@@ -163,6 +164,7 @@ Include EVERY objective listed under WORK ON, in that order. Each objective is o
 - "tables": tables in the passages that belong to this objective and aren't in TABLE TITLES IN THE SET. Reproduce them faithfully, with a one-line "takeaway". [] if none.
 - "questions": NEW questions, and EVERY ONE must test this objective's learning outcome: something a student has to know or be able to do to meet it, the way an exam on this outcome would ask it. First split the outcome into its parts (an outcome like "Describe X, explain Y and compare Z" has three) and make sure each part is tested; then make sure there's at least one question at each level and one on each of the objective's key terms, counting the existing questions, with at least $targetQuestions in all. Then STOP: quality over quantity. No padding, no near-duplicates or rewordings, no trivia (people's names, dates, discovery history, page/figure/table numbers, chapter or box titles, captions, photos) unless the outcome itself asks for it, nothing about the book itself, no side details the outcome doesn't need. If the existing questions already test every part, return []. Questions should check real understanding (causes, mechanisms, comparisons, what happens if), not just wording. Types: "mc" has 4 choices with exactly one right; "sata" has 5 choices with 2–4 right and the prompt ends with "Select all that apply."; "tf" has choices exactly ["True", "False"]. "answer" lists 0-based positions of the right choices; spread right answers across positions. Wrong choices are believable mix-ups. "level" 1 = recall, 2 = understanding, 3 = a short scenario (clinical when it fits). "hint" nudges without giving it away. "explain" says why the right answer is right and why the most tempting wrong one is wrong. "term" is the id of an existing term the question is mainly about, or the exact name of a NEW term you added, or "".
 - Accuracy comes first. Every fact must come from the passages or be standard textbook knowledge that agrees with them. Never invent numbers. Every question must have exactly the marked right answer(s) and no other defensible one. No trivia about photos, cartoons or captions.
+- Clinical content (nursing care, pharmacology, diseases) gets NCLEX-style questions: "the client"; what the nurse does FIRST or which finding needs follow-up first (ABCs, safety, acute over chronic, unstable over stable); which client statement shows teaching worked or needs more teaching; delegation; select-all-that-apply for assessments and interventions.
 - Use the objective ids exactly. Keep the JSON valid and escape quotes inside strings.
 """.trim()
 
@@ -327,6 +329,25 @@ How to write them:
 - "answer" lists the 0-based positions of the right choices. Spread the right answers across positions. Wrong choices are believable mix-ups (other key terms of this outcome make good ones).
 - "level" 1 = recall, 2 = understanding, 3 = a short scenario. "hint" nudges without giving it away. "explain" says why the right answer is right and why the most tempting wrong one is wrong, in 1–3 sentences.
 - "term" is the id of the key term the question is mainly about, or "".
+- When the content is clinical (nursing care, pharmacology, diseases), write NCLEX-style items: call the patient "the client"; ask what the nurse should do FIRST or which finding needs follow-up first (priority by ABCs, safety, acute over chronic, unstable over stable), which client statement shows teaching worked or needs further teaching, what can be delegated, and select-all-that-apply for assessments and interventions. Every option is a realistic nursing choice, and "explain" gives the rationale for the right answer and why the tempting wrong one is wrong.
+- Keep the JSON valid and escape quotes inside strings.
+""".trim()
+
+    /** Nursing cards: every drug (as a drug card) and every disease (as a condition card) a reading teaches. */
+    fun nursingCards(): String = """
+You are Shugyō, a study coach for ${Prefs.current.audience}. You get part of a textbook READING and the study set's OBJECTIVES (with ids). Pull out, as a nurse needs to know them:
+- every DRUG or drug class the reading teaches (pharmacology), as a drug card;
+- every DISEASE, DISORDER or condition the reading teaches (medical-surgical, pathophysiology), as a condition card.
+
+Reply with ONE JSON object only, no markdown, in exactly this shape:
+{"drugs": [{"name": "generic name (or the class)", "brand": "", "class": "", "action": "how it works, in plain words", "uses": "", "adverse": "common side effects", "serious": "serious or black-box effects", "contraindications": "", "nursing": "what the nurse checks before giving, monitors and does", "teaching": "what to teach the client", "labs": "labs or levels to watch", "interactions": "", "antidote": "", "objective": "o1"}],
+ "conditions": [{"name": "", "patho": "what goes wrong in the body, in plain words", "risk": "risk factors", "signs": "signs and symptoms", "diagnostics": "tests and findings", "treatment": "medical treatment", "nursing": "priority nursing assessments and actions", "complications": "", "teaching": "what to teach the client", "objective": "o1"}]}
+
+Rules:
+- Only drugs and conditions this reading actually teaches (not ones it merely mentions in passing). Return [] for a list when there are none (a microbiology or anatomy reading may have neither).
+- Faithful to the reading. You may add standard, uncontroversial nursing knowledge that agrees with it, but never invent doses, ranges or numbers that aren't in the reading.
+- Short, plain phrases; separate several items with "; ". Leave a field "" when the reading doesn't cover it.
+- "objective": the id of the objective it fits best, or "".
 - Keep the JSON valid and escape quotes inside strings.
 """.trim()
 

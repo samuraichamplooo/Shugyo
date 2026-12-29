@@ -202,8 +202,19 @@ object Builder {
             Log.w(TAG, "couldn't keep the source text", e)
         }
         used.forEach { it.delete() }
+        // Nursing chapters: drug cards and disease (condition) cards too.
+        val reading = parts.joinToString("\n\n") { it.text }
+        if (Prefs.current.nursingCards && NursingCards.worth(reading)) {
+            try {
+                NursingCards.make(id) { onUpdate(it, 0.99f) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "couldn't make nursing cards", e)
+            }
+        }
         onUpdate("Done!", 1f)
-        deck
+        Store.deck(id) ?: deck
     }
 
     /**

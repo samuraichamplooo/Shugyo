@@ -73,7 +73,8 @@ fun CramScreen(deckId: String) {
     var mixes by remember { mutableStateOf(ref == null) }
     var outcomes by remember { mutableStateOf(ref == null) }
     var questions by remember { mutableStateOf(ref == null) }
-    fun others(n: Int) = listOf(terms, mixes, outcomes, questions).count { it } - n
+    var nursing by remember { mutableStateOf(true) }
+    fun others(n: Int) = listOf(terms, mixes, outcomes, questions, nursing).count { it } - n
     var shuffle by remember { mutableStateOf(false) }
     // The full chapter, or just the essentials (each objective with the terms it uses; a question a section).
     var essentials by remember { mutableStateOf(false) }
@@ -87,12 +88,13 @@ fun CramScreen(deckId: String) {
     var round by remember { mutableIntStateOf(0) }
     var onlyMissed by remember { mutableStateOf<Set<String>?>(null) }
     val sets = if (ref != null) listOf(ref) else decks.filter { it.id in chosen }.sortedBy { it.created }
-    val sizes = remember(sets, terms, mixes, outcomes, questions) {
-        Cram.build(sets, terms, mixes, outcomes, false, 0, questions, false).size to
-            Cram.build(sets, terms, mixes, outcomes, false, 0, questions, true).size
+    val sizes = remember(sets, terms, mixes, outcomes, questions, nursing) {
+        Cram.build(sets, terms, mixes, outcomes, false, 0, questions, false, nursing).size to
+            Cram.build(sets, terms, mixes, outcomes, false, 0, questions, true, nursing).size
     }
-    val all = remember(sets, terms, mixes, outcomes, questions, shuffle, round, essentials) {
-        Cram.build(sets, terms, mixes, outcomes, shuffle, round, questions, essentials).let { list -> onlyMissed?.let { m -> list.filter { it.id in m } } ?: list }
+    val hasNursing = sets.any { it.drugs.isNotEmpty() || it.conditions.isNotEmpty() }
+    val all = remember(sets, terms, mixes, outcomes, questions, nursing, shuffle, round, essentials) {
+        Cram.build(sets, terms, mixes, outcomes, shuffle, round, questions, essentials, nursing).let { list -> onlyMissed?.let { m -> list.filter { it.id in m } } ?: list }
     }
     val pile = remember(all) { mutableStateListOf<Cram.Card>().apply { addAll(all) } }
     val missed = remember(all) { mutableStateListOf<String>() }
@@ -155,6 +157,7 @@ fun CramScreen(deckId: String) {
                     Chip("⚖️ Mix-ups", mixes) { if (!mixes || others(1) > 0) { onlyMissed = null; mixes = !mixes } }
                     Chip("🎯 Outcomes", outcomes) { if (!outcomes || others(1) > 0) { onlyMissed = null; outcomes = !outcomes } }
                     Chip("❓ Questions", questions) { if (!questions || others(1) > 0) { onlyMissed = null; questions = !questions } }
+                    if (hasNursing) Chip("💊 Drugs & diseases", nursing) { if (!nursing || others(1) > 0) { onlyMissed = null; nursing = !nursing } }
                 }
                 Chip("🔀 Shuffle", shuffle) { shuffle = !shuffle }
             }
@@ -217,6 +220,11 @@ fun CramScreen(deckId: String) {
                 val where = whereOf(card)
                 Text("❓ $where", style = Label)
                 QuestionCard(card.q, qstate) { ok -> Stats.award(if (ok) 3 else 1) }
+            } else if (card is Cram.InfoCard && askable(card, mode)) {
+                AskInfo(card, "${card.id}:$seen", if (full) tall else 0.dp, result) { ok ->
+                    if (result == null) Fx.answer(ok)
+                    result = ok
+                }
             } else if (card is Cram.OutcomeCard && askable(card, mode)) {
                 Text("🎯 Learning objective · fill the blanks", color = LearnColor, fontWeight = FontWeight.Bold)
                 OutcomeBlanksCard(card.deck, card.o, "${card.id}:$seen") { first ->
@@ -299,6 +307,7 @@ private fun CramCardView(card: Cram.Card, flipped: Boolean, minHeight: androidx.
         is Cram.MixCard -> Gold
         is Cram.OutcomeCard -> LearnColor
         is Cram.QCard -> QuizColor
+        is Cram.InfoCard -> if (card.drug != null) Gold else BattleColor
     }
     val shape = RoundedCornerShape(20.dp)
     Box(
@@ -372,6 +381,19 @@ private fun CramCardView(card: Cram.Card, flipped: Boolean, minHeight: androidx.
                     TermChips(remember(card.id) { Cram.pertinent(card.deck, card.o) }, onTap)
                 }
                 is Cram.QCard -> Text(card.q.prompt, color = Paper)
+                is Cram.InfoCard -> if (!back) {
+                    Text(if (card.drug != null) "💊 Drug card" else "🏥 Condition", color = if (card.drug != null) Gold else BattleColor, fontWeight = FontWeight.Bold)
+                    Text(card.name, color = termColor(card.name), fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        if (card.drug != null) "Say its class, how it works, the big side effects, and what the nurse checks. Then flip."
+                        else "Say what goes wrong, the signs, and the nursing priorities. Then flip.",
+                        color = Faint, fontSize = 14.sp,
+                    )
+                } else {
+                    Text(card.name, color = termColor(card.name), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    card.fields.forEach { (label, text) -> Detail(label, text, if (card.drug != null) Gold else BattleColor) }
+                }
             }
             if (!back) {
                 Spacer(Modifier.height(4.dp))
@@ -416,6 +438,8 @@ private fun MixSide(t: Term) {
 private val blankable = HashMap<String, Boolean>()
 
 private fun askable(card: Cram.Card, mode: Int): Boolean = when (card) {
+    // Choice: a drug's class, or which condition matches its signs (when there are enough to choose from).
+    is Cram.InfoCard -> mode == 1 && infoChoices(card) != null
     // A learning objective becomes fill-in-the-blanks (its steps with the key words blanked).
     is Cram.OutcomeCard -> (mode != 0 || card.blanks) && synchronized(blankable) {
         blankable.getOrPut(card.id + card.o.steps.size) {
@@ -524,6 +548,63 @@ private fun AskTerm(card: Cram.Card, mode: Int, answerWith: Int, key: String, mi
                 Text("vs ${other.term}: ${other.definition}", color = Faint, fontSize = 13.sp, lineHeight = 18.sp)
             }
             if (!result && mode == 2 && typed.isNotBlank()) GhostButton("I was right ✓", { onResult(true) }, Modifier.fillMaxWidth(), color = Good)
+        }
+    }
+}
+
+/** For a drug: (its class, other classes); for a condition: (its name, other conditions). Null if too few. */
+private fun infoChoices(card: Cram.InfoCard): Pair<String, List<String>>? {
+    fun n(x: String) = x.lowercase().trim()
+    return if (card.drug != null) {
+        val right = card.drug.drugClass.takeIf { it.isNotBlank() } ?: return null
+        val others = card.deck.drugs.map { it.drugClass }.filter { it.isNotBlank() && n(it) != n(right) }.distinctBy { n(it) }
+        if (others.size < 2) null else right to others
+    } else {
+        val c = card.cond ?: return null
+        if (c.signs.isBlank()) return null
+        val others = card.deck.conditions.filter { it.id != c.id }.map { it.name }.distinctBy { n(it) }
+        if (others.size < 2) null else c.name to others
+    }
+}
+
+/** A drug or condition card asked as multiple choice: the drug's class, or the condition from its signs. */
+@Composable
+private fun AskInfo(card: Cram.InfoCard, key: String, minHeight: androidx.compose.ui.unit.Dp, result: Boolean?, onResult: (Boolean) -> Unit) {
+    val (right, others) = infoChoices(card) ?: return
+    val options = remember(key) { (others.shuffled(kotlin.random.Random(key.hashCode())).take(3) + right).shuffled(kotlin.random.Random(key.hashCode() + 1)) }
+    var picked by remember(key) { mutableIntStateOf(-1) }
+    val accent = if (card.drug != null) Gold else BattleColor
+    val shape = RoundedCornerShape(20.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = minHeight)
+            .clip(shape)
+            .background(Card)
+            .border(1.5.dp, accent.copy(alpha = 0.5f), shape)
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(whereOf(card), style = Label)
+        if (card.drug != null) {
+            Text("💊 What class is it?", color = accent, fontWeight = FontWeight.Bold)
+            Text(card.name, color = termColor(card.name), fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        } else {
+            Text("🏥 Which condition is this?", color = accent, fontWeight = FontWeight.Bold)
+            Text(card.cond!!.signs, color = Paper, fontSize = 17.sp, lineHeight = 24.sp)
+        }
+        options.forEachIndexed { i, o ->
+            ChoiceRow(text = o, multi = false, picked = i == picked, checked = result != null, right = o == right) {
+                if (result == null) {
+                    picked = i
+                    onResult(o == right)
+                }
+            }
+        }
+        if (result != null) {
+            Text(if (result) "✓ Right!" else "✗ It's: $right", color = if (result) Good else Bad, fontWeight = FontWeight.Bold)
+            Text(card.name, color = termColor(card.name), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            card.fields.forEach { (label, text) -> Detail(label, text, accent) }
         }
     }
 }

@@ -263,6 +263,18 @@ fun DeckScreen(deckId: String) {
                     ) { Nav.go(Route.Cram(deck.id)) }
                 }
             }
+            item {
+                Row(Modifier.enter(7), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ModeTile(
+                        "💊", "Drug cards", "Class, action, side effects, nursing actions, teaching, labs, antidote", Gold,
+                        badge = if (deck.drugs.isEmpty()) "make them" else "${deck.drugs.size} drugs", modifier = Modifier.weight(1f),
+                    ) { Nav.go(Route.Nursing(deck.id, "drugs")) }
+                    ModeTile(
+                        "🏥", "Conditions", "What goes wrong, signs, tests, treatment, nursing care", BattleColor,
+                        badge = if (deck.conditions.isEmpty()) "make them" else "${deck.conditions.size} diseases", modifier = Modifier.weight(1f),
+                    ) { Nav.go(Route.Nursing(deck.id, "conditions")) }
+                }
+            }
             if (deck.source.startsWith("http")) {
                 item {
                     Text(

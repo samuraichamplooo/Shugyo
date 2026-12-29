@@ -13,6 +13,8 @@ data class Settings(
     val preferClaude: Boolean = false, // build study sets with Claude first when both keys are set
     val audience: String = "a nursing student who wants hard ideas made simple and a little fun",
     val questionsPerObjective: Int = 4,
+    /** Nursing chapters also get drug cards and condition (disease) cards when they're built. */
+    val nursingCards: Boolean = true,
     val newCardsPerDay: Int = 25,
     val learnSteps: Int = 0,                 // flashcard learning steps: see Srs.stepChoices
     val lastUrl: String = "",                // the in-app browser opens where you left off
@@ -65,6 +67,7 @@ object Prefs {
             preferClaude = sp.getBoolean("preferClaude", d.preferClaude),
             audience = sp.getString("audience", d.audience) ?: d.audience,
             questionsPerObjective = sp.getInt("questionsPerObjective", d.questionsPerObjective),
+            nursingCards = sp.getBoolean("nursingCards", d.nursingCards),
             newCardsPerDay = sp.getInt("newCardsPerDay", d.newCardsPerDay),
             learnSteps = sp.getInt("learnSteps", d.learnSteps),
             lastUrl = (sp.getString("lastUrl", d.lastUrl) ?: d.lastUrl)
@@ -115,6 +118,7 @@ object Prefs {
             .putBoolean("preferClaude", s.preferClaude)
             .putString("audience", s.audience)
             .putInt("questionsPerObjective", s.questionsPerObjective)
+            .putBoolean("nursingCards", s.nursingCards)
             .putInt("newCardsPerDay", s.newCardsPerDay)
             .putInt("learnSteps", s.learnSteps)
             .putString("lastUrl", s.lastUrl)

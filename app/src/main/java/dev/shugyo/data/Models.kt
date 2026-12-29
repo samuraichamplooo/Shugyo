@@ -33,6 +33,54 @@ data class Objective(
     val steps: List<String> = emptyList(),
 )
 
+/** A drug from a pharmacology reading, the way a nurse needs to know it ("" where the reading doesn't say). */
+data class Drug(
+    val id: String,
+    val name: String,
+    val brand: String,
+    val drugClass: String,
+    val action: String,
+    val uses: String,
+    val adverse: String,
+    val serious: String,
+    val contraindications: String,
+    val nursing: String,
+    val teaching: String,
+    val labs: String,
+    val interactions: String,
+    val antidote: String,
+    val objective: String,
+) {
+    /** The filled-in parts, labeled, in the order a drug card reads. */
+    fun fields(): List<Pair<String, String>> = listOf(
+        "🏷 Class" to drugClass, "⚙️ How it works" to action, "🎯 Used for" to uses,
+        "😣 Side effects" to adverse, "🚨 Serious / black box" to serious, "⛔ Don't give if" to contraindications,
+        "🩺 Nursing actions" to nursing, "🗣 Teach the patient" to teaching, "🧪 Labs to watch" to labs,
+        "🔀 Interactions" to interactions, "🛟 Antidote" to antidote,
+    ).filter { it.second.isNotBlank() }
+}
+
+/** A disease or disorder from a med-surg reading, the way a nurse needs to know it. */
+data class Condition(
+    val id: String,
+    val name: String,
+    val patho: String,
+    val risk: String,
+    val signs: String,
+    val diagnostics: String,
+    val treatment: String,
+    val nursing: String,
+    val complications: String,
+    val teaching: String,
+    val objective: String,
+) {
+    fun fields(): List<Pair<String, String>> = listOf(
+        "🧬 What goes wrong" to patho, "⚠️ Risk factors" to risk, "👀 Signs & symptoms" to signs,
+        "🔬 Diagnostics" to diagnostics, "💊 Treatment" to treatment, "🩺 Nursing actions" to nursing,
+        "🚨 Complications" to complications, "🗣 Teach the patient" to teaching,
+    ).filter { it.second.isNotBlank() }
+}
+
 /** A flashcard for a fact from the reading (a question on the front, the answer on the back). */
 data class FactCard(val id: String, val front: String, val back: String, val objective: String)
 
@@ -124,6 +172,8 @@ data class Deck(
     val figures: List<Figure>,
     val questions: List<Question>,
     val cards: List<FactCard> = emptyList(),
+    val drugs: List<Drug> = emptyList(),
+    val conditions: List<Condition> = emptyList(),
 ) {
     val hasLessons get() = objectives.any { it.lesson.isNotEmpty() }
     fun term(id: String) = terms.firstOrNull { it.id == id }
@@ -176,6 +226,18 @@ data class Deck(
         }))
         .put("cards", JSONArray(cards.map {
             JSONObject().put("id", it.id).put("front", it.front).put("back", it.back).put("objective", it.objective)
+        }))
+        .put("drugs", JSONArray(drugs.map {
+            JSONObject().put("id", it.id).put("name", it.name).put("brand", it.brand).put("class", it.drugClass)
+                .put("action", it.action).put("uses", it.uses).put("adverse", it.adverse).put("serious", it.serious)
+                .put("contraindications", it.contraindications).put("nursing", it.nursing).put("teaching", it.teaching)
+                .put("labs", it.labs).put("interactions", it.interactions).put("antidote", it.antidote).put("objective", it.objective)
+        }))
+        .put("conditions", JSONArray(conditions.map {
+            JSONObject().put("id", it.id).put("name", it.name).put("patho", it.patho).put("risk", it.risk)
+                .put("signs", it.signs).put("diagnostics", it.diagnostics).put("treatment", it.treatment)
+                .put("nursing", it.nursing).put("complications", it.complications).put("teaching", it.teaching)
+                .put("objective", it.objective)
         }))
         .put("terms", JSONArray(terms.map {
             JSONObject().put("id", it.id).put("term", it.term).put("definition", it.definition)
@@ -248,6 +310,19 @@ data class Deck(
             cards = objects(o.optJSONArray("cards")).map {
                 FactCard(it.str("id"), it.str("front"), it.str("back"), it.str("objective"))
             },
+            drugs = objects(o.optJSONArray("drugs")).map { drugFromJson(it, it.str("id")) },
+            conditions = objects(o.optJSONArray("conditions")).map { conditionFromJson(it, it.str("id")) },
+        )
+
+        fun drugFromJson(it: JSONObject, id: String) = Drug(
+            id, it.str("name"), it.str("brand"), it.str("class"), it.str("action"), it.str("uses"), it.str("adverse"),
+            it.str("serious"), it.str("contraindications"), it.str("nursing"), it.str("teaching"), it.str("labs"),
+            it.str("interactions"), it.str("antidote"), it.str("objective"),
+        )
+
+        fun conditionFromJson(it: JSONObject, id: String) = Condition(
+            id, it.str("name"), it.str("patho"), it.str("risk"), it.str("signs"), it.str("diagnostics"),
+            it.str("treatment"), it.str("nursing"), it.str("complications"), it.str("teaching"), it.str("objective"),
         )
     }
 }
