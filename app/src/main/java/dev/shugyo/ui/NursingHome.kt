@@ -18,6 +18,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.shugyo.data.MedMath
 import dev.shugyo.data.MedMathStats
+import dev.shugyo.data.NursingRef
+import androidx.compose.foundation.layout.PaddingValues
 
 /** The nursing toolkit on the home screen: tools that need no scanning. */
 @Composable
@@ -38,6 +40,18 @@ fun NursingToolkit() {
                     Text("One method for every problem · up next: ${next.emoji} ${next.title}", color = Soft, fontSize = 13.sp)
                 }
                 Text("★ $stars/$total", color = Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        // The built-in drills, two to a row.
+        NursingRef.drills.chunked(2).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEach { d ->
+                    InkCard(Modifier.weight(1f), onClick = { Nav.go(Route.Cram(d.id)) }, padding = PaddingValues(12.dp)) {
+                        Text("${d.emoji} ${d.title}", color = Paper, fontWeight = FontWeight.Bold, fontSize = 14.sp, lineHeight = 18.sp)
+                        Text(d.blurb, color = Faint, fontSize = 12.sp, lineHeight = 15.sp)
+                    }
+                }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }

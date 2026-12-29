@@ -67,10 +67,12 @@ fun CramScreen(deckId: String) {
         }
     }
     var chosen by remember(start) { mutableStateOf(start) }
+    // A built-in nursing drill (drug endings, antidotes, labs…): just its cards, no chapter options.
+    val ref = remember(deckId) { dev.shugyo.data.NursingRef.deck(deckId) }
     var terms by remember { mutableStateOf(true) }
-    var mixes by remember { mutableStateOf(true) }
-    var outcomes by remember { mutableStateOf(true) }
-    var questions by remember { mutableStateOf(true) }
+    var mixes by remember { mutableStateOf(ref == null) }
+    var outcomes by remember { mutableStateOf(ref == null) }
+    var questions by remember { mutableStateOf(ref == null) }
     fun others(n: Int) = listOf(terms, mixes, outcomes, questions).count { it } - n
     var shuffle by remember { mutableStateOf(false) }
     // The full chapter, or just the essentials (each objective with the terms it uses; a question a section).
@@ -84,7 +86,7 @@ fun CramScreen(deckId: String) {
     var answerWith by remember { mutableIntStateOf(0) }
     var round by remember { mutableIntStateOf(0) }
     var onlyMissed by remember { mutableStateOf<Set<String>?>(null) }
-    val sets = decks.filter { it.id in chosen }.sortedBy { it.created }
+    val sets = if (ref != null) listOf(ref) else decks.filter { it.id in chosen }.sortedBy { it.created }
     val sizes = remember(sets, terms, mixes, outcomes, questions) {
         Cram.build(sets, terms, mixes, outcomes, false, 0, questions, false).size to
             Cram.build(sets, terms, mixes, outcomes, false, 0, questions, true).size
@@ -127,7 +129,7 @@ fun CramScreen(deckId: String) {
             }
         }
         if (!full) Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (decks.size > 1) {
+            if (ref == null && decks.size > 1) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     decks.sortedBy { it.created }.forEach { d ->
                         Chip(d.title.substringBefore(':').ifBlank { d.title }, d.id in chosen) {
@@ -137,21 +139,23 @@ fun CramScreen(deckId: String) {
                     }
                 }
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (ref == null) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 // About 20 seconds a card.
                 Chip("📚 Full · ${sizes.first} · ~${(sizes.first + 2) / 3} min", !essentials) { onlyMissed = null; essentials = false }
                 Chip("⚡ Essentials · ${sizes.second} · ~${(sizes.second + 1) / 2} min", essentials) { onlyMissed = null; essentials = true }
             }
-            if (essentials) Text(
+            if (ref == null && essentials) Text(
                 "Every objective and every key term, in fewer cards: each objective is a fill-in-the-blanks that blanks its own key terms; terms it doesn't cover get their own card.",
                 color = Faint, fontSize = 12.sp, lineHeight = 16.sp,
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 // At least one kind stays on.
-                Chip("🃏 Terms", terms) { if (!terms || others(1) > 0) { onlyMissed = null; terms = !terms } }
-                Chip("⚖️ Mix-ups", mixes) { if (!mixes || others(1) > 0) { onlyMissed = null; mixes = !mixes } }
-                Chip("🎯 Outcomes", outcomes) { if (!outcomes || others(1) > 0) { onlyMissed = null; outcomes = !outcomes } }
-                Chip("❓ Questions", questions) { if (!questions || others(1) > 0) { onlyMissed = null; questions = !questions } }
+                if (ref == null) {
+                    Chip("🃏 Terms", terms) { if (!terms || others(1) > 0) { onlyMissed = null; terms = !terms } }
+                    Chip("⚖️ Mix-ups", mixes) { if (!mixes || others(1) > 0) { onlyMissed = null; mixes = !mixes } }
+                    Chip("🎯 Outcomes", outcomes) { if (!outcomes || others(1) > 0) { onlyMissed = null; outcomes = !outcomes } }
+                    Chip("❓ Questions", questions) { if (!questions || others(1) > 0) { onlyMissed = null; questions = !questions } }
+                }
                 Chip("🔀 Shuffle", shuffle) { shuffle = !shuffle }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -210,7 +214,7 @@ fun CramScreen(deckId: String) {
                 return@Column
             }
             if (card is Cram.QCard) {
-                val where = listOf(card.deck.title.substringBefore(':'), card.section.substringBefore(' ')).filter { it.isNotBlank() }.joinToString(" · ")
+                val where = whereOf(card)
                 Text("❓ $where", style = Label)
                 QuestionCard(card.q, qstate) { ok -> Stats.award(if (ok) 3 else 1) }
             } else if (card is Cram.OutcomeCard && askable(card, mode)) {
@@ -281,7 +285,7 @@ fun CramScreen(deckId: String) {
     if (full) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) { body() }
     } else {
-        Screen("Cram", subtitle = "Fast recall across chapters") { body() }
+        Screen(ref?.title ?: "Cram", subtitle = if (ref != null) "Flip it, pick it or write it" else "Fast recall across chapters") { body() }
     }
 }
 
@@ -319,10 +323,13 @@ private fun CramCardView(card: Cram.Card, flipped: Boolean, minHeight: androidx.
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            val where = listOf(card.deck.title.substringBefore(':'), card.section.substringBefore(' ')).filter { it.isNotBlank() }.joinToString(" · ")
+            val where = whereOf(card)
             Text(where, style = Label)
             when (card) {
-                is Cram.TermCard -> if (!back) TermFront(card.term) else TermBack(card.term)
+                is Cram.TermCard -> {
+                    val drill = dev.shugyo.data.NursingRef.drills.firstOrNull { it.id == card.deck.id }
+                    if (!back) TermFront(card.term, drill?.let { "${it.back}? Say it before you flip." }) else TermBack(card.term, drill != null)
+                }
                 is Cram.MixCard -> if (!back) {
                     Text("⚖️ Don't mix these up", color = Gold, fontWeight = FontWeight.Bold)
                     Text(card.a.term, color = termColor(card.a.term), fontSize = 24.sp, fontWeight = FontWeight.Bold)
@@ -375,18 +382,23 @@ private fun CramCardView(card: Cram.Card, flipped: Boolean, minHeight: androidx.
 }
 
 @Composable
-private fun TermFront(t: Term) {
+private fun TermFront(t: Term, prompt: String? = null) {
     Text("🃏 Key term", color = termColor(t.term), fontWeight = FontWeight.Bold)
     Text(t.term, color = termColor(t.term), fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold)
     Spacer(Modifier.height(6.dp))
-    Text("What does it mean? Say it before you flip.", color = Faint, fontSize = 14.sp)
+    Text(prompt ?: "What does it mean? Say it before you flip.", color = Faint, fontSize = 14.sp)
 }
 
+/** Where a card comes from: the chapter and section (a drill's own section in full). */
+private fun whereOf(card: Cram.Card): String =
+    if (dev.shugyo.data.NursingRef.isRef(card.deck.id)) listOf(card.deck.title, card.section).joinToString(" · ")
+    else listOf(card.deck.title.substringBefore(':'), card.section.substringBefore(' ')).filter { it.isNotBlank() }.joinToString(" · ")
+
 @Composable
-private fun TermBack(t: Term) {
+private fun TermBack(t: Term, ref: Boolean = false) {
     Text(t.term, color = termColor(t.term), fontSize = 20.sp, fontWeight = FontWeight.Bold)
     Text(t.definition, color = Paper, fontSize = 18.sp, lineHeight = 26.sp)
-    Text("📖 Book definition", color = Faint, fontSize = 11.sp)
+    Text(if (ref) "📋 Typical textbook values: follow your program's and facility's" else "📖 Book definition", color = Faint, fontSize = 11.sp)
     if (t.mnemonic.isNotBlank()) Detail("🧠 Memory trick", t.mnemonic, Gold)
     if (t.example.isNotBlank()) Detail("💡 Example", t.example, LearnColor)
 }
@@ -448,7 +460,7 @@ private fun AskTerm(card: Cram.Card, mode: Int, answerWith: Int, key: String, mi
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        val where = listOf(card.deck.title.substringBefore(':'), card.section.substringBefore(' ')).filter { it.isNotBlank() }.joinToString(" · ")
+        val where = whereOf(card)
         Text(where, style = Label)
         Text(
             when {
